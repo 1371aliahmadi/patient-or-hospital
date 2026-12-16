@@ -49,3 +49,14 @@ scripts/              runnable analyses, one per step
 tests/                pytest
 results/              aggregate outputs only
 ```
+
+## Step 2: pretrain DeepEHR on MIMIC-IV (one hospital)
+
+DeepEHR's official weights are gated, so we pretrain its architecture with the authors' code on MIMIC-IV only. Every eICU hospital and Zigong are then truly unseen. `scripts/deepehr/pipeline.py` runs the whole chain (HarmoICU processing, vocabulary alignment to the official 226 event types, TRAIN-only normalisation, pretraining, embedding export, mortality head). It has been tested end to end on the MIMIC-IV demo.
+
+```
+git clone https://github.com/YXNTU/DeepEHR.git C:\code\third_party\DeepEHR
+pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
+pip install -r C:\code\third_party\DeepEHR\requirements.txt
+python scripts/deepehr/pipeline.py --deepehr C:\code\third_party\DeepEHR --raw MIMIC4=C:\EHR-data\mimic-iv-3.1 --work C:\EHR-work\mimic4 --device cuda --epochs 30 --run-epochs 1
+```
