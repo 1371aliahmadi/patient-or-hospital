@@ -50,6 +50,7 @@ EICU_TABLES = [
         "hospital",
         "lab",
         "diagnosis",
+        "apachePatientResult",  # APACHE IV predicted mortality (case-mix adjustment, analysis plan H4)
         "nurseCharting",
         "respiratoryCharting",
         "vitalPeriodic",

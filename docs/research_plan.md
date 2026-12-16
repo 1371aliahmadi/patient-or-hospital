@@ -4,6 +4,8 @@
 
 **Model.** DeepEHR's architecture and pretraining objective, pretrained by us on MIMIC-IV only (one hospital), so that every eICU hospital and Zigong are unseen. The official 8-database weights are a later comparison if access is granted.
 
+**Hypotheses, metrics and tests are fixed in [analysis_plan.md](analysis_plan.md).**
+
 **Work packages**
 
 1. Ordering profiles: how differently eICU hospitals order lab tests (frequency, coverage, clock time). `scripts/explore_eicu_ordering.py`
