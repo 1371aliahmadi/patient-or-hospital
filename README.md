@@ -19,34 +19,50 @@ The test whose ordering best signals death is the one hospitals disagree on most
 ![ordering heatmap](results/eicu_demo/fig1_ordering_heatmap.png)
 ![died vs survived](results/eicu_demo/fig4_died_vs_survived.png)
 
-## Setup (Windows, PowerShell)
+## Setup (Windows)
 
-```powershell
+Clone once (skip this if you already have the folder):
+
+```
 git clone --recurse-submodules https://github.com/1371aliahmadi/patient-or-hospital.git
-cd patient-or-hospital
-py -3.10 -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128   # GPU build for the RTX 4060
+```
+
+Then, inside the `patient-or-hospital` folder (Anaconda Prompt shown; with plain Python use `py -3.10 -m venv .venv` and `.venv\Scripts\activate` instead of the two conda lines):
+
+```
+git submodule update --init
+conda create -n poh python=3.10 -y
+conda activate poh
+pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
 pip install -r third_party\DeepEHR\requirements.txt
 pip install -e ".[dev]"
-pre-commit install
 pytest
+python -c "import torch; print(torch.cuda.is_available())"
 ```
+
+The last line should print `True` (GPU found).
 
 Data lives outside the project, in one folder set once:
 
-```powershell
-setx POH_DATA_ROOT C:\EHR-data      # then open a new terminal
-python -m poh.config                # shows which datasets are found
+```
+setx POH_DATA_ROOT C:\EHR-data
+```
+
+Close the terminal, open a new one (then `conda activate poh` and `cd` back), and check:
+
+```
+python -m poh.config
 ```
 
 ## Get the data
 
-```powershell
-python scripts/download_physionet.py eicu_demo mimic4_demo            # open demos, no login
-python scripts/download_physionet.py mimic4 --only hosp icu           # asks for your PhysioNet password
-python scripts/download_physionet.py eicu zigong
 ```
+python scripts\download_physionet.py eicu_demo mimic4_demo
+python scripts\download_physionet.py mimic4 --only hosp icu --user YOUR_PHYSIONET_USERNAME
+python scripts\download_physionet.py eicu zigong --user YOUR_PHYSIONET_USERNAME
+```
+
+The first line needs no login (open demos). The others ask for your PhysioNet password.
 
 ## Run
 
