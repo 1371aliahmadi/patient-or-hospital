@@ -1,0 +1,8 @@
+# Never commit patient data. Raw data lives outside the repo (C:\EHR-data).
+data/
+*.csv.gz
+*.parquet
+.venv/
+__pycache__/
+*.egg-info/
+.ipynb_checkpoints/
