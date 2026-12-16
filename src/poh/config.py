@@ -47,8 +47,11 @@ class Paths:
     work_root: Path
 
     def dataset(self, name: str) -> Path:
+        """Folder of a dataset: <root>/<slug>/<version>, or <root>/<slug>-<version>
+        as PhysioNet's own `physionet download` client saves it."""
         slug, version, _ = DATASETS[name]
-        return self.data_root / slug / version
+        nested, flat = self.data_root / slug / version, self.data_root / f"{slug}-{version}"
+        return flat if flat.is_dir() and not nested.is_dir() else nested
 
     def work(self, *parts: str) -> Path:
         return self.work_root.joinpath(*parts)

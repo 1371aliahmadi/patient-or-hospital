@@ -4,17 +4,22 @@ All data goes to `POH_DATA_ROOT` (default `C:\EHR-data`), never into the project
 
 ## Recommended: the project's downloader
 
+Credentialed datasets (MIMIC-IV, eICU, Zigong) go through PhysioNet's official client, which handles your login. Sign in once:
+
 ```
-python scripts\download_physionet.py mimic4 --user YOUR_USERNAME
-python scripts\download_physionet.py eicu zigong --user YOUR_USERNAME
+physionet login
 ```
 
-Why it is faster and safer than the ZIP or wget:
+It opens your browser; approve the code it shows. Then:
 
-- **Parallel connections.** PhysioNet limits the speed of each connection. Files over 50 MB are fetched as 8 byte ranges at once (`--connections 8`). In a test on the eICU demo this was about 5–6× faster than one connection. Try `--connections 16` if it is still slow.
-- **Only what the project uses.** `hosp/` and `icu/` for MIMIC-IV, and the 10 tables DeepEHR's eICU processor reads for eICU. No SQLite copies.
-- **Resumes.** Dropped connections are retried and continue where they stopped. Stop it any time (Ctrl+C) and rerun the same command; finished files and finished pieces are kept.
-- **Checked.** Every file is compared with PhysioNet's SHA256SUMS.txt.
+```
+python scripts\download_physionet.py mimic4
+python scripts\download_physionet.py eicu zigong
+```
+
+This runs `physionet download` with 8 parallel files, only the files the project uses (`hosp/` and `icu/` for MIMIC-IV; the 10 tables DeepEHR's eICU processor reads for eICU), checksum verification and resume. Files land in `C:\EHR-data\mimiciv-3.1` and so on; `python -m poh.config` finds both that layout and `mimiciv\3.1`.
+
+Open demos (`eicu_demo`, `mimic4_demo`) are downloaded by the script itself, with resume after dropped connections.
 
 ## Alternative: AWS
 

@@ -57,12 +57,12 @@ python -m poh.config
 ## Get the data
 
 ```
-python scripts\download_physionet.py eicu_demo mimic4_demo
-python scripts\download_physionet.py mimic4 --only hosp icu --user YOUR_PHYSIONET_USERNAME
-python scripts\download_physionet.py eicu zigong --user YOUR_PHYSIONET_USERNAME
+physionet login
+python scripts\download_physionet.py mimic4
+python scripts\download_physionet.py eicu zigong
 ```
 
-The first line needs no login (open demos). The others ask for your PhysioNet password. Downloads resume after dropped connections: just rerun the command. Large files download over 8 parallel connections; see [docs/data_download.md](docs/data_download.md) for options and the AWS route.
+`physionet login` (PhysioNet's official client, installed with the project) opens your browser once to sign in. Downloads resume after interruptions: rerun the same command. Details and the AWS route: [docs/data_download.md](docs/data_download.md).
 
 ## Run
 

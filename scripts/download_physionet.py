@@ -11,17 +11,19 @@ Works on Windows without wget, and survives flaky connections:
 * large files the project does not use (e.g. the SQLite copy of the eICU demo)
   are skipped by default.
 
-    python scripts/download_physionet.py eicu_demo mimic4_demo                   # open, no login
-    python scripts/download_physionet.py mimic4 --user YOUR_USERNAME             # asks for your password
-    python scripts/download_physionet.py eicu zigong --user YOUR_USERNAME
+    python scripts/download_physionet.py eicu_demo mimic4_demo    # open, no login
+    python scripts/download_physionet.py mimic4                   # credentialed
+    python scripts/download_physionet.py eicu zigong
 
-Your password is read with getpass and sent only to physionet.org.
+Credentialed datasets are downloaded with PhysioNet's official client
+(`pip install physionet`), which handles your login: run `physionet login`
+once first. This script then calls it with the right file selection, 8
+parallel downloads and the output folder under POH_DATA_ROOT.
 """
 
 from __future__ import annotations
 
 import argparse
-import getpass
 import hashlib
 import re
 import sys
@@ -83,8 +85,18 @@ def get_with_retry(session: requests.Session, url: str, retries: int = 5) -> req
     for attempt in range(1, retries + 1):
         try:
             r = session.get(url, timeout=60)
-            if r.status_code == 401 or r.status_code == 403:
-                raise SystemExit(f"Access denied for {url}. Check your username/password and that the DUA is signed.")
+            if r.status_code == 401:
+                raise SystemExit(
+                    f"HTTP 401 for {url}: PhysioNet did not accept the login.\n"
+                    "Check the username (not your email) and password by logging in at physionet.org,\n"
+                    "Credentialed data goes through PhysioNet's client: run `physionet login` first."
+                )
+            if r.status_code == 403:
+                raise SystemExit(
+                    f"HTTP 403 for {url}: the login worked, but this account has no access to this dataset yet.\n"
+                    "Open the dataset page on physionet.org while logged in: it lists what is still missing\n"
+                    "(signed data use agreement, required training)."
+                )
             r.raise_for_status()
             return r
         except (requests.ConnectionError, requests.Timeout) as e:
@@ -238,14 +250,29 @@ def wanted(rel: str, only: list[str] | None, exclude: list[str]) -> bool:
     return not any(top == pat or Path(rel).match(pat) for pat in exclude)
 
 
+def official_client(name: str, only: list[str] | None, data_root: Path) -> None:
+    """Download a credentialed dataset with PhysioNet's own `physionet` client."""
+    import shutil
+    import subprocess
+
+    exe = shutil.which("physionet")
+    if exe is None:
+        raise SystemExit("Install PhysioNet's client first:  pip install physionet   then:  physionet login")
+    slug, version, _ = DATASETS[name]
+    cmd = [exe, "download", slug, "--version", version, "--output", str(data_root), "--jobs", "8"]
+    for item in only or []:
+        cmd += ["--include", item if "." in item else f"{item}/*"]
+    print("[" + name + "] " + " ".join(cmd))
+    subprocess.run(cmd, check=True)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("datasets", nargs="+", choices=list(DATASETS))
-    ap.add_argument("--user", help="PhysioNet username (needed for credentialed datasets)")
     ap.add_argument("--only", nargs="+", help="only these top-level folders or files, e.g. hosp icu")
     ap.add_argument("--all", action="store_true", help="download everything, including skipped extras")
     ap.add_argument("--retries", type=int, default=30, help="resume attempts per file")
-    ap.add_argument("--connections", type=int, default=8, help="parallel connections for each large file")
+    ap.add_argument("--connections", type=int, default=4, help="parallel connections for each large open file")
     ap.add_argument("--large-mb", type=float, default=50, help="files above this size use parallel connections")
     args = ap.parse_args()
 
@@ -253,12 +280,11 @@ def main() -> None:
     check_outside_project(paths)
     session = requests.Session()
     session.headers["User-Agent"] = "poh-downloader"
-    if any(not DATASETS[d][2] for d in args.datasets):
-        user = args.user or input("PhysioNet username: ")
-        session.auth = (user, getpass.getpass("PhysioNet password: "))
-
     for name in args.datasets:
-        slug, version, _ = DATASETS[name]
+        slug, version, open_access = DATASETS[name]
+        if not open_access:
+            official_client(name, None if args.all else (args.only or DEFAULT_ONLY.get(name)), paths.data_root)
+            continue
         root = paths.dataset(name)
         base = f"{BASE}{slug}/{version}/"
         only = None if args.all else (args.only or DEFAULT_ONLY.get(name))
