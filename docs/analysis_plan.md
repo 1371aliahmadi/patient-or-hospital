@@ -31,7 +31,7 @@ Each hypothesis states the test and what counts as support. α = 0.05. Two-sided
 
 ### H1. Hospitals disagree more on discretionary labs than on routine labs (primary, descriptive)
 - **Metric.** For each lab, the ratio of the 90th to the 10th percentile, across hospitals, of tests per patient-day in the first 48 h.
-- **Test.** Median log(P90/P10) in the discretionary group minus the median in the routine group. Permutation test (10,000 relabellings of the groups), one-sided.
+- **Test.** Median log((P90 + 0.01)/(P10 + 0.01)) in the discretionary group minus the median in the routine group (0.01 tests per day keeps the ratio finite for labs some hospitals never order). Permutation test (10,000 relabellings of the groups), one-sided.
 - **Support.** Difference > 0 and p < 0.05.
 
 ### H2. The model reacts to ordering habits beyond the number of tests (primary)
@@ -47,7 +47,7 @@ Each hypothesis states the test and what counts as support. α = 0.05. Two-sided
 ### H4. Real performance drops more at hospitals that order differently (secondary)
 - **Sample.** eICU hospitals with ≥ 100 stays and ≥ 10 deaths.
 - **Metric.** Per-hospital AUROC (1,000 bootstrap resamples for its standard error) and calibration-in-the-large (observed minus mean predicted mortality).
-- **Model.** Inverse-variance-weighted meta-regression of AUROC on ordering distance, adjusted for hospital mean APACHE IV predicted mortality, median age, number of beds and teaching status.
+- **Model.** Inverse-variance-weighted meta-regression (residual variance never allowed below the bootstrap variance) of AUROC on ordering distance, adjusted for hospital mean APACHE IV predicted mortality, median age, number of beds and teaching status.
 - **Support.** Distance coefficient < 0 with p < 0.05.
 - **Zigong** is reported as one extra point (AUROC with 95% CI, ordering distance). It is too small a sample to test on its own.
 
@@ -59,11 +59,15 @@ Each hypothesis states the test and what counts as support. α = 0.05. Two-sided
 ### Comparison with simpler models (secondary, two-sided)
 LightGBM on summary features (count, min, max, last per lab and vital) and a GRU trained from scratch on MIMIC-IV go through H2 and H4 the same way. We report whether DeepEHR's profile/control ratio (H2) is higher or lower than each baseline's (paired Wilcoxon across hospitals), with no prediction about direction.
 
-## 4. Multiple testing
+## 4. Code
+
+The tests above are implemented, with unit tests on simulated data, in `src/poh/hypotheses.py` (`h1_discretionary_vs_routine`, `h2_profile_vs_control`, `h3_dose_response`, `h4_meta_regression`, `h5_budget_breaches`, `holm`). The confirmatory results are whatever these functions return on the full data.
+
+## 5. Multiple testing
 
 H1 and H2 are primary and each is tested at α = 0.05. H3, H4, H5 and the baseline comparisons are corrected together with Holm's method. Everything else is exploratory, reported with confidence intervals and no p-values.
 
-## 5. Exploratory (not confirmatory)
+## 6. Exploratory (not confirmatory)
 
 - Which single lab drives most of the risk change (leave-one-lab-out replay).
 - Clock-time shifts (morning rounds) as a separate stress.
@@ -71,7 +75,7 @@ H1 and H2 are primary and each is tested at α = 0.05. H3, H4, H5 and the baseli
 - Hourly alarms with snooze (`poh.alarms.optimise_threshold_snooze`), once rolling-window scoring exists.
 - Official DeepEHR weights (8 databases), if access is granted.
 
-## 6. Rules we follow
+## 7. Rules we follow
 
 1. The model, mortality head and thresholds are fixed on MIMIC-IV before any eICU or Zigong outcome is looked at.
 2. eICU outcomes are opened only after the stress test (H2, H3) has run.
