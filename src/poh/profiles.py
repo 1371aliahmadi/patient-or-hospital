@@ -112,7 +112,9 @@ def variation_across_sites(profile: pd.DataFrame) -> pd.DataFrame:
     return out.sort_values("cv", ascending=False)
 
 
-def clock_profile(labs: pd.DataFrame, stays: pd.DataFrame, window_hours: float = 48, min_stays: int = 15) -> pd.DataFrame:
+def clock_profile(
+    labs: pd.DataFrame, stays: pd.DataFrame, window_hours: float = 48, min_stays: int = 15
+) -> pd.DataFrame:
     """Share of each site's tests drawn in each clock hour (sites x 24 hours).
 
     Clock time = ICU admission clock time + hours since admission. A big peak in

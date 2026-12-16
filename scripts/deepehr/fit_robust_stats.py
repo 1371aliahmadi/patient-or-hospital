@@ -46,13 +46,16 @@ def main() -> None:
     )
     ev = ev[ev["SAMPLE_ID"].astype(int).isin(train_ids) & np.isfinite(ev["VALUE"].astype(float))]
     grouped = dict(tuple(ev.groupby("EVENT_ID")["VALUE"]))
-    type_of = dict(zip(types["EVENT_ID"].astype(int), types["TYPE"]))
+    type_of = dict(zip(types["EVENT_ID"].astype(int), types["TYPE"], strict=False))
 
     p1s, p99s, meds, scales, counts = [], [], [], [], []
     for eid in types["EVENT_ID"].astype(int):
         vals = grouped.get(eid)
         if type_of[eid] == "PROC" or vals is None or len(vals) == 0:
-            p1s.append(-3.0); p99s.append(3.0); meds.append(0.0); scales.append(1.0)
+            p1s.append(-3.0)
+            p99s.append(3.0)
+            meds.append(0.0)
+            scales.append(1.0)
             counts.append(0 if type_of[eid] != "PROC" else int(0 if vals is None else len(vals)))
             continue
         v = vals.to_numpy(dtype=np.float64)
@@ -61,7 +64,10 @@ def main() -> None:
         p1, q1, med, q3, p99 = np.percentile(v, [1, 25, 50, 75, 99])
         iqr = q3 - q1
         scale = iqr if iqr > 1e-6 else max((p99 - p1) / 6.0, 1e-3)
-        p1s.append(float(p1)); p99s.append(float(p99)); meds.append(float(med)); scales.append(float(scale))
+        p1s.append(float(p1))
+        p99s.append(float(p99))
+        meds.append(float(med))
+        scales.append(float(scale))
         counts.append(int(len(v)))
 
     record = {
@@ -69,12 +75,16 @@ def main() -> None:
         "source": str(args.dataset),
         "parameters": {
             "event_ids": types["EVENT_ID"].astype(int).tolist(),
-            "p1": p1s, "p99": p99s, "median": meds, "scale": scales, "sample_counts": counts,
+            "p1": p1s,
+            "p99": p99s,
+            "median": meds,
+            "scale": scales,
+            "sample_counts": counts,
         },
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(record, indent=1))
-    fitted = sum(c > 0 for c, t in zip(counts, types["TYPE"]) if t != "PROC")
+    fitted = sum(c > 0 for c, t in zip(counts, types["TYPE"], strict=False) if t != "PROC")
     print(f"[stats] {len(types)} event types; fitted {fitted} from {len(train_ids)} TRAIN stays -> {args.out}")
 
 

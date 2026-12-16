@@ -1,8 +1,22 @@
-# Never commit patient data. Raw data lives outside the repo (C:\EHR-data).
+# Patient data never enters this repository. It lives under POH_DATA_ROOT (default C:\EHR-data).
 data/
 *.csv.gz
 *.parquet
+*.npy
+*.pt
+*.part
+# Aggregate results are committed; anything else under results/ is opt-in.
+!results/**/*.csv
+
+# Python
 .venv/
 __pycache__/
 *.egg-info/
+.pytest_cache/
+.ruff_cache/
 .ipynb_checkpoints/
+
+# Local settings
+.env
+.vscode/
+.idea/

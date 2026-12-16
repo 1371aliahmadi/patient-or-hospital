@@ -4,16 +4,35 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "poh"
-version = "0.0.1"
-description = "Patient or Hospital? Auditing whether ICU models learn physiology or test-ordering habits"
+version = "0.1.0"
+description = "Patient or Hospital? Do ICU foundation models learn physiology or hospital test-ordering habits?"
+readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.10"
-dependencies = ["pandas>=2.2", "numpy", "matplotlib", "seaborn"]
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.2",
+    "pyarrow>=15",
+    "matplotlib>=3.8",
+    "seaborn>=0.13",
+    "scipy>=1.11",
+    "requests>=2.31",
+]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest>=8", "ruff>=0.6", "pre-commit>=3.7", "jupyter"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+extend-exclude = ["third_party"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E702"]

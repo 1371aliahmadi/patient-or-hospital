@@ -3,12 +3,14 @@
 HarmoICU numbers event types in the order it first meets them, so a build from
 MIMIC-IV alone gets different IDs than the authors' eight-database build. The
 official 226-type vocabulary ships with DeepEHR
-(HarmoICU/dataset/type_embeddings/type_embedding_index.csv). Mapping our IDs to it
+(HarmoICU/dataset/type_embeddings/
+# type_embedding_index.csv). Mapping our IDs to it
 means (1) the label builder finds every event type it expects, and (2) the same
 inputs can later be fed to the official pretrained weights.
 
 Usage:
-    python align_vocab.py --input Stage2data/INPUT --official <DeepEHR>/HarmoICU/dataset/type_embeddings/type_embedding_index.csv
+    python align_vocab.py --input Stage2data/INPUT \
+        --official <DeepEHR>/HarmoICU/dataset/type_embeddings/type_embedding_index.csv
 """
 
 from __future__ import annotations
@@ -41,7 +43,7 @@ def main() -> None:
     unmatched = m[m["EVENT_ID_official"].isna()]
     if len(unmatched):
         raise SystemExit(f"[align] {len(unmatched)} event types not in the official vocabulary:\n{unmatched}")
-    mapping = dict(zip(m["EVENT_ID"].astype(int), m["EVENT_ID_official"].astype(int)))
+    mapping = dict(zip(m["EVENT_ID"].astype(int), m["EVENT_ID_official"].astype(int), strict=False))
 
     for shard in sorted((args.input / "events").glob("part-*.parquet")):
         table = pq.read_table(shard)

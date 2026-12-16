@@ -2,7 +2,8 @@
 
 Runs on the open eICU demo or the full eICU database, with the same code:
 
-    python scripts/explore_eicu_ordering.py --eicu-root C:\\EHR-data\\eicu-crd-2.0 --out results/eicu_full
+    python scripts/explore_eicu_ordering.py --dataset eicu_demo
+    python scripts/explore_eicu_ordering.py --dataset eicu --out results/eicu_full
 
 Writes only aggregate tables and figures (per hospital, at least --min-stays
 stays each), never patient rows, so the outputs are safe to commit and share.
@@ -23,6 +24,7 @@ import pandas as pd
 from matplotlib.colors import LinearSegmentedColormap
 
 from poh import eicu
+from poh.config import get_paths
 from poh.profiles import (
     clock_profile,
     ordering_profile,
@@ -73,12 +75,16 @@ def bootstrap_rate_ratio(labs, stays, lab, window_hours, n_boot=500, seed=0):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--eicu-root", required=True)
-    ap.add_argument("--out", default="results/eicu_demo")
+    ap.add_argument(
+        "--dataset", choices=["eicu_demo", "eicu"], default="eicu_demo", help="which eICU under POH_DATA_ROOT"
+    )
+    ap.add_argument("--eicu-root", help="override the folder (default: from POH_DATA_ROOT)")
+    ap.add_argument("--out", help="default results/<dataset>")
     ap.add_argument("--min-stays", type=int, default=15)
     ap.add_argument("--window-hours", type=float, default=48)
     args = ap.parse_args()
-    out = Path(args.out)
+    args.eicu_root = args.eicu_root or str(get_paths().dataset(args.dataset))
+    out = Path(args.out or f"results/{args.dataset}")
     out.mkdir(parents=True, exist_ok=True)
     W, M = args.window_hours, args.min_stays
 
@@ -136,7 +142,9 @@ def main():
     ax.set_title(
         "How often each hospital orders each test, relative to the typical hospital\n"
         "(first 48 h of ICU stay; labs sorted from most to least variable)",
-        loc="left", color=TEXT, fontsize=10,
+        loc="left",
+        color=TEXT,
+        fontsize=10,
     )
     cb = fig.colorbar(im, ax=ax, ticks=[-2, -1, 0, 1, 2], fraction=0.04, pad=0.02)
     cb.ax.set_yticklabels(["¼×", "½×", "typical", "2×", "≥4×"])
@@ -149,7 +157,7 @@ def main():
     fig, ax = plt.subplots(figsize=(6, 4))
     v = var.sort_values("cv")
     ax.barh(v.index, v["cv"], color=BLUE, height=0.6)
-    for y, (cv, r) in enumerate(zip(v["cv"], v["p90_p10_ratio"])):
+    for y, (cv, r) in enumerate(zip(v["cv"], v["p90_p10_ratio"], strict=False)):
         label = f"{cv:.2f}" + (f"   (P90/P10 = {r:.1f}×)" if np.isfinite(r) else "")
         ax.text(cv + 0.01, y, label, va="center", color=TEXT, fontsize=8)
     ax.set_xlabel("Coefficient of variation of tests per patient-day across hospitals")
@@ -184,16 +192,29 @@ def main():
     g = gaps.sort_values("rate_ratio")
     fig, ax = plt.subplots(figsize=(6, 4))
     ax.axvline(1, color=GRAY, lw=1)
-    ax.errorbar(g["rate_ratio"], range(len(g)), xerr=[g["rate_ratio"] - g["ci_low"], g["ci_high"] - g["rate_ratio"]],
-                fmt="o", color=BLUE, ecolor="#84b9f3", elinewidth=2, ms=6, mec="white")
+    ax.errorbar(
+        g["rate_ratio"],
+        range(len(g)),
+        xerr=[g["rate_ratio"] - g["ci_low"], g["ci_high"] - g["rate_ratio"]],
+        fmt="o",
+        color=BLUE,
+        ecolor="#84b9f3",
+        elinewidth=2,
+        ms=6,
+        mec="white",
+    )
     ax.set_yticks(range(len(g)), g.index)
     ax.set_xscale("log")
     ticks = [t for t in [0.5, 1, 2, 4, 8] if g["ci_low"].min() / 1.2 <= t <= g["ci_high"].max() * 1.2]
     ax.set_xticks(ticks, [f"{t:g}×" for t in ticks])
     ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
-    ax.set_xlabel(f"Tests per patient-day, died ÷ survived (95% CI; {summary['deaths_kept']} deaths, "
-                  f"{summary['stays_kept']} stays)")
-    ax.set_title("Patients who die get tested more often, before any value is read", loc="left", color=TEXT, fontsize=10)
+    ax.set_xlabel(
+        f"Tests per patient-day, died ÷ survived (95% CI; {summary['deaths_kept']} deaths, "
+        f"{summary['stays_kept']} stays)"
+    )
+    ax.set_title(
+        "Patients who die get tested more often, before any value is read", loc="left", color=TEXT, fontsize=10
+    )
     fig.tight_layout()
     fig.savefig(out / "fig4_died_vs_survived.png", dpi=180)
     plt.close(fig)
@@ -201,7 +222,7 @@ def main():
     print(pd.Series(summary).to_string())
     print("\nVariation across hospitals:\n", var.round(2).to_string())
     print("\nDied/survived test-rate ratio:\n", gaps.round(2).to_string())
-    print("\nMorning share 07-12h: median %.3f, range %.3f-%.3f" % (morning.median(), morning.min(), morning.max()))
+    print(f"\nMorning share 07-12h: median {morning.median():.3f}, range {morning.min():.3f}-{morning.max():.3f}")
     print("\nMedian profile by teaching status:\n", by_type.round(2).to_string())
 
 

@@ -1,62 +1,78 @@
 # Patient or Hospital?
 
-**Question.** ICU foundation models such as DeepEHR are pretrained on hundreds of thousands of stays from many hospitals. Do they learn the patient's physiology, or the hospital's habits (which lab tests get ordered, how often, and when)? And do those habits decide where the model fails?
+[![ci](https://github.com/1371aliahmadi/patient-or-hospital/actions/workflows/ci.yml/badge.svg)](https://github.com/1371aliahmadi/patient-or-hospital/actions/workflows/ci.yml)
 
-**Approach.** Learn each hospital's lab-ordering profile from eICU, replay patients' records as if another hospital had ordered the tests, and measure how far the model's risk scores and alarms move. Then check on hospitals the model never saw (Zigong, later AmsterdamUMCdb).
+**Do ICU foundation models learn the patient's physiology, or the hospital's habits?** Hospitals differ in which lab tests they order, how often and at what time of day. A model can learn those habits instead of the patient's body, and then fail in a hospital with different habits. This project measures that for DeepEHR, an ICU foundation model, and asks whether ordering habits predict where it fails.
 
-## Status
+Plan: [docs/research_plan.md](docs/research_plan.md) · Data rules: [docs/data_governance.md](docs/data_governance.md)
 
-Step 1, ordering profiles: done on the open eICU demo. Next, the same script runs on the full eICU.
+## First result: hospitals order tests very differently (eICU demo)
 
-### First look (eICU demo: 46 hospitals with at least 15 stays, 861 stays)
+46 hospitals with at least 15 stays, 861 stays in total:
 
-- **Hospitals disagree most on lactate.** It has the highest coefficient of variation across hospitals (0.82). The 90th-percentile hospital orders it about 16× as often per patient-day as the 10th-percentile hospital. Routine labs (creatinine, potassium, WBC) differ only about 2×.
-- **Lactate is also the strongest outcome signal without reading any value.** Patients who die get about 4× as many lactate tests per patient-day in the first 48 h (95% CI 2.6–6.0×). Blood gases (pH, paO2) about 2×.
-- **Timing differs too.** Between 12% and 87% of a hospital's lab results arrive between 07:00 and 11:59 (morning batches).
+- **Hospitals disagree most on lactate.** The 90th-percentile hospital orders it about 16× as often per patient-day as the 10th-percentile hospital. Routine labs (creatinine, potassium, WBC) differ only about 2×.
+- **Lactate is also the strongest outcome signal without reading any value.** Patients who die get about 4× as many lactate tests per patient-day in the first 48 h (95% CI 2.6–6.0×).
+- **Timing differs too.** Between 12% and 87% of a hospital's lab results arrive between 07:00 and noon.
 
-Together: the test that best "predicts" death from ordering alone is also the one whose ordering differs most between hospitals. That is the shortcut this project tests in DeepEHR.
-
-These are demo numbers (small, 56 deaths). The full-eICU run is the real result.
+The test whose ordering best signals death is the one hospitals disagree on most. These are demo numbers (56 deaths). The full-eICU run replaces them.
 
 ![ordering heatmap](results/eicu_demo/fig1_ordering_heatmap.png)
 ![died vs survived](results/eicu_demo/fig4_died_vs_survived.png)
 
 ## Setup (Windows, PowerShell)
 
-```
+```powershell
+git clone --recurse-submodules https://github.com/1371aliahmadi/patient-or-hospital.git
+cd patient-or-hospital
 py -3.10 -m venv .venv
 .venv\Scripts\Activate.ps1
+pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128   # GPU build for the RTX 4060
+pip install -r third_party\DeepEHR\requirements.txt
 pip install -e ".[dev]"
+pre-commit install
 pytest
+```
+
+Data lives outside the project, in one folder set once:
+
+```powershell
+setx POH_DATA_ROOT C:\EHR-data      # then open a new terminal
+python -m poh.config                # shows which datasets are found
+```
+
+## Get the data
+
+```powershell
+python scripts/download_physionet.py eicu_demo mimic4_demo            # open demos, no login
+python scripts/download_physionet.py mimic4 --only hosp icu           # asks for your PhysioNet password
+python scripts/download_physionet.py eicu zigong
 ```
 
 ## Run
 
-```
-python scripts/explore_eicu_ordering.py --eicu-root C:\EHR-data\<eicu folder> --out results/eicu_full
-```
+| Step | Command |
+|---|---|
+| Hospital ordering profiles | `python scripts/explore_eicu_ordering.py --dataset eicu` |
+| DeepEHR pipeline test (demo, tiny) | `python scripts/deepehr/pipeline.py --name demo --raw MIMIC4=mimic4_demo --pilot` |
+| DeepEHR pretraining on MIMIC-IV | `python scripts/deepehr/pipeline.py --name mimic4 --raw MIMIC4=mimic4 --epochs 30 --run-epochs 1` |
 
-## Data rules
+Pretraining resumes from its last checkpoint: rerun the same command to continue, or raise `--run-epochs`.
 
-Raw data lives outside the repo (`C:\EHR-data`). Only aggregate tables and figures go into `results/`, with every hospital group at least `--min-stays` stays. Credentialed PhysioNet data (MIMIC-IV, eICU, Zigong) is never committed and never sent to online services, following PhysioNet's data use agreement and its guidance on LLMs.
+### Why we pretrain DeepEHR ourselves
+
+DeepEHR's official weights are gated behind access to all eight of its training databases. We pretrain the same architecture with the authors' code on MIMIC-IV only. One hospital goes in, so every eICU hospital and Zigong is truly unseen. `scripts/deepehr/` fills two gaps in the released code: it maps single-database builds onto DeepEHR's official 226-event vocabulary (`align_vocab.py`), and it refits the input normalisation the authors did not release (`fit_robust_stats.py`, TRAIN split only).
 
 ## Layout
 
 ```
-src/poh/eicu.py       load eICU into the standard stays/labs tables
-src/poh/profiles.py   hospital ordering profiles, variation, clock time, outcome gap
-scripts/              runnable analyses, one per step
-tests/                pytest
-results/              aggregate outputs only
+src/poh/           config (data paths), eICU loader, ordering profiles
+scripts/           runnable analyses and the DeepEHR pipeline
+tests/             pytest
+results/           aggregate tables and figures only (no patient rows)
+docs/              research plan, data governance
+third_party/       DeepEHR (git submodule, CC BY-NC 4.0)
 ```
 
-## Step 2: pretrain DeepEHR on MIMIC-IV (one hospital)
+## Licence
 
-DeepEHR's official weights are gated, so we pretrain its architecture with the authors' code on MIMIC-IV only. Every eICU hospital and Zigong are then truly unseen. `scripts/deepehr/pipeline.py` runs the whole chain (HarmoICU processing, vocabulary alignment to the official 226 event types, TRAIN-only normalisation, pretraining, embedding export, mortality head). It has been tested end to end on the MIMIC-IV demo.
-
-```
-git clone https://github.com/YXNTU/DeepEHR.git C:\code\third_party\DeepEHR
-pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
-pip install -r C:\code\third_party\DeepEHR\requirements.txt
-python scripts/deepehr/pipeline.py --deepehr C:\code\third_party\DeepEHR --raw MIMIC4=C:\EHR-data\mimic-iv-3.1 --work C:\EHR-work\mimic4 --device cuda --epochs 30 --run-epochs 1
-```
+Code: MIT. DeepEHR: CC BY-NC 4.0 (its authors). PhysioNet data: governed by each dataset's data use agreement and never stored in this repository.

@@ -1,0 +1,3 @@
+[submodule "third_party/DeepEHR"]
+	path = third_party/DeepEHR
+	url = https://github.com/YXNTU/DeepEHR.git
