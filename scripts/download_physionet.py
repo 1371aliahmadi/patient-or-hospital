@@ -6,6 +6,8 @@ Works on Windows without wget, and survives flaky connections:
   (HTTP Range), up to --retries times per file;
 * files that are already complete are skipped, so rerunning is always safe;
 * each finished file is checked against PhysioNet's SHA256SUMS.txt;
+* large files are fetched over several connections at once (--connections),
+  which is much faster when PhysioNet limits the speed of each connection;
 * large files the project does not use (e.g. the SQLite copy of the eICU demo)
   are skipped by default.
 
@@ -23,7 +25,9 @@ import getpass
 import hashlib
 import re
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -140,6 +144,70 @@ def download(session: requests.Session, url: str, dest: Path, size: int | None, 
     part.replace(dest)
 
 
+def download_segmented(session: requests.Session, url: str, dest: Path, size: int, retries: int, segments: int) -> None:
+    """Download one large file as `segments` byte ranges in parallel, then join them.
+
+    PhysioNet limits the speed of each connection, so several connections per
+    file are much faster. Each segment resumes on its own after a dropped
+    connection, and finished segments survive a rerun.
+    """
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    bounds = [(i * size // segments, (i + 1) * size // segments - 1) for i in range(segments)]
+    parts = [dest.with_name(f"{dest.name}.part{i}") for i in range(segments)]
+    progress = [p.stat().st_size if p.exists() else 0 for p in parts]
+    lock = threading.Lock()
+
+    def fetch(i: int) -> None:
+        start, end = bounds[i]
+        want = end - start + 1
+        for attempt in range(1, retries + 1):
+            have = parts[i].stat().st_size if parts[i].exists() else 0
+            if have >= want:
+                return
+            try:
+                headers = {"Range": f"bytes={start + have}-{end}"}
+                with session.get(url, stream=True, timeout=(30, 120), headers=headers) as r:
+                    if r.status_code != 206:
+                        raise requests.ConnectionError(f"server ignored range request (HTTP {r.status_code})")
+                    with open(parts[i], "ab") as f:
+                        for chunk in r.iter_content(chunk_size=1 << 20):
+                            f.write(chunk)
+                            with lock:
+                                progress[i] += len(chunk)
+            except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError):
+                time.sleep(min(60, 3 * attempt))
+        raise SystemExit(f"Gave up on part {i} of {url}. Rerun the command to continue.")
+
+    stop = threading.Event()
+
+    def report() -> None:
+        while not stop.wait(2):
+            print(
+                f"\r    {sum(progress) / 1e6:8.1f} / {size / 1e6:.1f} MB ({segments} connections)", end="", flush=True
+            )
+
+    reporter = threading.Thread(target=report, daemon=True)
+    reporter.start()
+    try:
+        with ThreadPoolExecutor(segments) as pool:
+            list(pool.map(fetch, range(segments)))
+    finally:
+        stop.set()
+    print()
+    tmp = dest.with_name(dest.name + ".part")
+    with open(tmp, "wb") as out:
+        for p in parts:
+            with open(p, "rb") as f:
+                while block := f.read(1 << 24):
+                    out.write(block)
+    if tmp.stat().st_size != size:
+        tmp.unlink()
+        raise SystemExit(f"Joined file has the wrong size for {url}. Rerun the command.")
+    tmp.replace(dest)
+    for p in parts:
+        p.unlink()
+
+
 def sha256(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -177,6 +245,8 @@ def main() -> None:
     ap.add_argument("--only", nargs="+", help="only these top-level folders or files, e.g. hosp icu")
     ap.add_argument("--all", action="store_true", help="download everything, including skipped extras")
     ap.add_argument("--retries", type=int, default=30, help="resume attempts per file")
+    ap.add_argument("--connections", type=int, default=8, help="parallel connections for each large file")
+    ap.add_argument("--large-mb", type=float, default=50, help="files above this size use parallel connections")
     args = ap.parse_args()
 
     paths = get_paths()
@@ -205,7 +275,10 @@ def main() -> None:
                 n_skip += 1
                 continue
             print(f"  {rel}")
-            download(session, url, dest, size, args.retries)
+            if size and size > args.large_mb * 1e6 and args.connections > 1:
+                download_segmented(session, url, dest, size, args.retries, args.connections)
+            else:
+                download(session, url, dest, size, args.retries)
             if rel in sums and sha256(dest) != sums[rel]:
                 dest.unlink()
                 raise SystemExit(f"Checksum mismatch for {rel}; deleted it. Rerun the command to fetch it again.")

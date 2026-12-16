@@ -2,32 +2,32 @@
 
 All data goes to `POH_DATA_ROOT` (default `C:\EHR-data`), never into the project folder.
 
-## Route 1: direct from PhysioNet (simple, can be slow)
+## Recommended: the project's downloader
 
 ```
-python scripts\download_physionet.py eicu_demo mimic4_demo
 python scripts\download_physionet.py mimic4 --user YOUR_USERNAME
 python scripts\download_physionet.py eicu zigong --user YOUR_USERNAME
 ```
 
-The script resumes after dropped connections and skips finished files, so you can stop it (Ctrl+C) and rerun the same command later. It only fetches what the project uses: `hosp/` and `icu/` for MIMIC-IV, and the 10 tables DeepEHR's eICU processor reads for eICU.
+Why it is faster and safer than the ZIP or wget:
 
-## Route 2: Google Cloud Storage (much faster for MIMIC-IV and eICU)
+- **Parallel connections.** PhysioNet limits the speed of each connection. Files over 50 MB are fetched as 8 byte ranges at once (`--connections 8`). In a test on the eICU demo this was about 5–6× faster than one connection. Try `--connections 16` if it is still slow.
+- **Only what the project uses.** `hosp/` and `icu/` for MIMIC-IV, and the 10 tables DeepEHR's eICU processor reads for eICU. No SQLite copies.
+- **Resumes.** Dropped connections are retried and continue where they stopped. Stop it any time (Ctrl+C) and rerun the same command; finished files and finished pieces are kept.
+- **Checked.** Every file is compared with PhysioNet's SHA256SUMS.txt.
 
-PhysioNet mirrors credentialed datasets to Google Cloud for credentialed users.
+## Alternative: AWS
 
-1. On PhysioNet, open your profile **Settings → Cloud** and add the Google account (Gmail) you will use.
-2. On the [MIMIC-IV 3.1 page](https://physionet.org/content/mimiciv/3.1/), scroll to **Files** and click **"Request access to the files using Google Cloud Storage Browser"**. Do the same on the [eICU-CRD 2.0 page](https://physionet.org/content/eicu-crd/2.0/). Access is granted within minutes; the page then links the bucket.
-3. Install the [Google Cloud CLI for Windows](https://cloud.google.com/sdk/docs/install) and run `gcloud auth login` with that same Google account.
-4. Copy only what the project needs, using the bucket name the PhysioNet page shows (normally `mimiciv-3.1.physionet.org` and `eicu-crd-2.0.physionet.org`):
+The MIMIC-IV page offers AWS command-line access for credentialed users.
+
+1. Create an AWS account and install the [AWS CLI for Windows](https://aws.amazon.com/cli/). Run `aws configure` with an access key from your AWS account.
+2. On PhysioNet, open [Settings → Cloud](https://physionet.org/settings/cloud/) and add your AWS account ID.
+3. Reload the [MIMIC-IV 3.1 page](https://physionet.org/content/mimiciv/3.1/). Under **Files** it then shows an `aws s3 sync` command with the dataset's S3 address. Copy that address and limit the copy to the two folders we use:
 
 ```
-gcloud storage cp -r gs://mimiciv-3.1.physionet.org/hosp gs://mimiciv-3.1.physionet.org/icu C:\EHR-data\mimiciv\3.1\
-gcloud storage cp gs://eicu-crd-2.0.physionet.org/patient.csv.gz gs://eicu-crd-2.0.physionet.org/hospital.csv.gz gs://eicu-crd-2.0.physionet.org/lab.csv.gz gs://eicu-crd-2.0.physionet.org/diagnosis.csv.gz gs://eicu-crd-2.0.physionet.org/nurseCharting.csv.gz gs://eicu-crd-2.0.physionet.org/respiratoryCharting.csv.gz gs://eicu-crd-2.0.physionet.org/vitalPeriodic.csv.gz gs://eicu-crd-2.0.physionet.org/vitalAperiodic.csv.gz gs://eicu-crd-2.0.physionet.org/infusionDrug.csv.gz gs://eicu-crd-2.0.physionet.org/medication.csv.gz C:\EHR-data\eicu-crd\2.0\
+aws s3 sync S3_ADDRESS_FROM_THE_PAGE C:\EHR-data\mimiciv\3.1 --exclude "*" --include "hosp/*" --include "icu/*"
 ```
 
-If the copy fails with a "requester pays" or billing error, create a Google Cloud project (the free trial credit covers it) and add `--billing-project=YOUR_PROJECT_ID`. Downloading ~10 GB out of Google Cloud costs roughly a dollar.
-
-Zigong is small: Route 1 is fine.
+If AWS answers with a billing or "requester pays" error, add `--request-payer requester`. Downloading about 10 GB out of AWS costs roughly a dollar.
 
 Check what was found with `python -m poh.config`.
