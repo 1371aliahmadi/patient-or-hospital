@@ -250,7 +250,7 @@ def wanted(rel: str, only: list[str] | None, exclude: list[str]) -> bool:
     return not any(top == pat or Path(rel).match(pat) for pat in exclude)
 
 
-def official_client(name: str, only: list[str] | None, data_root: Path) -> None:
+def official_client(name: str, only: list[str] | None, data_root: Path, retries: int = 20) -> None:
     """Download a credentialed dataset with PhysioNet's own `physionet` client."""
     import shutil
     import subprocess
@@ -263,7 +263,15 @@ def official_client(name: str, only: list[str] | None, data_root: Path) -> None:
     for item in only or []:
         cmd += ["--include", item if "." in item else f"{item}/*"]
     print("[" + name + "] " + " ".join(cmd))
-    subprocess.run(cmd, check=True)
+    # The client resumes and skips finished files, so after a timeout or dropped
+    # connection we simply run it again, waiting longer each time.
+    for attempt in range(1, retries + 1):
+        if subprocess.run(cmd).returncode == 0:
+            return
+        wait = min(300, 30 * attempt)
+        print(f"[{name}] download stopped with an error; retrying in {wait}s (attempt {attempt}/{retries})")
+        time.sleep(wait)
+    raise SystemExit(f"[{name}] still failing after {retries} attempts. Check your connection and rerun.")
 
 
 def main() -> None:
@@ -271,7 +279,7 @@ def main() -> None:
     ap.add_argument("datasets", nargs="+", choices=list(DATASETS))
     ap.add_argument("--only", nargs="+", help="only these top-level folders or files, e.g. hosp icu")
     ap.add_argument("--all", action="store_true", help="download everything, including skipped extras")
-    ap.add_argument("--retries", type=int, default=30, help="resume attempts per file")
+    ap.add_argument("--retries", type=int, default=30, help="resume attempts per file / restarts of the client")
     ap.add_argument("--connections", type=int, default=4, help="parallel connections for each large open file")
     ap.add_argument("--large-mb", type=float, default=50, help="files above this size use parallel connections")
     args = ap.parse_args()
@@ -283,7 +291,9 @@ def main() -> None:
     for name in args.datasets:
         slug, version, open_access = DATASETS[name]
         if not open_access:
-            official_client(name, None if args.all else (args.only or DEFAULT_ONLY.get(name)), paths.data_root)
+            official_client(
+                name, None if args.all else (args.only or DEFAULT_ONLY.get(name)), paths.data_root, args.retries
+            )
             continue
         root = paths.dataset(name)
         base = f"{BASE}{slug}/{version}/"

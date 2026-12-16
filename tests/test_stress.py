@@ -1,0 +1,57 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from poh.stress import matched_uniform_ratios, rate_ratios, shift_events
+
+
+def _events():
+    # Stay 1: lab 10 measured 4 times (values 1..4), lab 20 measured once, vital 99 twice.
+    return pd.DataFrame(
+        {
+            "SAMPLE_ID": [1, 1, 1, 1, 1, 1, 1],
+            "HOURS": [1.0, 2.0, 3.0, 4.0, 2.5, 1.0, 5.0],
+            "EVENT_ID": np.array([10, 10, 10, 10, 20, 99, 99], dtype="uint16"),
+            "VALUE": [1.0, 2.0, 3.0, 4.0, 7.0, 80.0, 90.0],
+        }
+    )
+
+
+def test_ratio_one_changes_nothing():
+    ev = _events()
+    out = shift_events(ev, {10: 1.0, 20: 1.0}, np.random.default_rng(0))
+    assert len(out) == len(ev)
+
+
+def test_thinning_to_zero_removes_only_that_lab():
+    out = shift_events(_events(), {10: 0.0}, np.random.default_rng(0))
+    assert (out["EVENT_ID"] == 10).sum() == 0
+    assert (out["EVENT_ID"] == 20).sum() == 1
+    assert (out["EVENT_ID"] == 99).sum() == 2
+
+
+def test_densified_values_stay_within_patient_range():
+    rng = np.random.default_rng(1)
+    out = shift_events(_events(), {10: 5.0}, rng)
+    lab = out[out["EVENT_ID"] == 10]
+    assert len(lab) > 4
+    assert lab["VALUE"].between(1.0, 4.0).all()
+    assert lab["HOURS"].between(0.0, 5.0).all()
+
+
+def test_expected_thinning_rate():
+    ev = pd.concat([_events().assign(SAMPLE_ID=i) for i in range(2000)], ignore_index=True)
+    out = shift_events(ev, {10: 0.25}, np.random.default_rng(2))
+    kept = (out["EVENT_ID"] == 10).sum() / (ev["EVENT_ID"] == 10).sum()
+    assert kept == pytest.approx(0.25, abs=0.03)
+
+
+def test_rate_ratios_and_matched_control():
+    src = pd.Series({"Lactate": 0.5, "Sodium": 2.0, "Troponin I": 0.0})
+    tgt = pd.Series({"Lactate": 0.05, "Sodium": 2.0})
+    r = rate_ratios(tgt, src)
+    assert "Troponin I" not in r
+    assert r["Lactate"] == pytest.approx(0.1)
+    m = matched_uniform_ratios(r, pd.Series({"Lactate": 100, "Sodium": 400}))
+    assert m.nunique() == 1
+    assert m.iloc[0] == pytest.approx((0.1 * 100 + 1.0 * 400) / 500)

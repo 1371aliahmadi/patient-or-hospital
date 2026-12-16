@@ -71,6 +71,8 @@ python scripts\download_physionet.py eicu zigong
 | Hospital ordering profiles | `python scripts/explore_eicu_ordering.py --dataset eicu` |
 | DeepEHR pipeline test (demo, tiny) | `python scripts/deepehr/pipeline.py --name demo --raw MIMIC4=mimic4_demo --pilot` |
 | DeepEHR pretraining on MIMIC-IV | `python scripts/deepehr/pipeline.py --name mimic4 --raw MIMIC4=mimic4 --epochs 30 --run-epochs 1` |
+| eICU through HarmoICU (for hospital profiles) | `python scripts/deepehr/pipeline.py --name eicu --raw eICU=eicu --steps stage1` |
+| Ordering stress test | `python scripts/stress/run_stress.py --mimic-run mimic4 --eicu-run eicu --n-hospitals 20` |
 
 Pretraining resumes from its last checkpoint: rerun the same command to continue, or raise `--run-epochs`.
 

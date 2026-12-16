@@ -31,7 +31,8 @@ def tests_in_window(labs: pd.DataFrame, stays: pd.DataFrame, window_hours: float
     Returns the lab rows joined with their stay's site and outcome.
     """
     s = stays.assign(obs_hours=_observed_hours(stays, window_hours))
-    t = labs.merge(s[["stay_id", "site", "died", "obs_hours", "admit_clock_hour"]], on="stay_id", how="inner")
+    cols = [c for c in ("stay_id", "site", "died", "obs_hours", "admit_clock_hour") if c in s.columns]
+    t = labs.merge(s[cols], on="stay_id", how="inner")
     keep = (t["t_hours"] >= 0) & (t["t_hours"] < t["obs_hours"])
     return t[keep].drop(columns="obs_hours")
 
