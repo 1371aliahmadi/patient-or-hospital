@@ -17,7 +17,9 @@ python scripts\download_physionet.py mimic4
 python scripts\download_physionet.py eicu zigong
 ```
 
-This runs `physionet download` with 8 parallel files, only the files the project uses (`hosp/` and `icu/` for MIMIC-IV; the 10 tables DeepEHR's eICU processor reads for eICU), checksum verification and resume. Files land in `C:\EHR-data\mimiciv-3.1` and so on; `python -m poh.config` finds both that layout and `mimiciv\3.1`.
+The script reuses that sign-in with its own downloader: every file continues from the byte where its connection dropped and keeps retrying for as long as data arrives, large files use several connections (`--connections 4`), and finished files are checked against PhysioNet's checksums. It only fetches what the project uses (`hosp/` and `icu/` for MIMIC-IV; the 10 tables DeepEHR's eICU processor reads for eICU). Files land in `C:\EHR-data\mimiciv\3.1` and so on.
+
+`--official-client` switches to PhysioNet's own `physionet download` instead.
 
 Open demos (`eicu_demo`, `mimic4_demo`) are downloaded by the script itself, with resume after dropped connections.
 

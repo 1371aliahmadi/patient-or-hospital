@@ -3,7 +3,7 @@
 Works on Windows without wget, and survives flaky connections:
 
 * a dropped connection is retried, and the download continues where it stopped
-  (HTTP Range), up to --retries times per file;
+  (HTTP Range), for as long as data keeps arriving;
 * files that are already complete are skipped, so rerunning is always safe;
 * each finished file is checked against PhysioNet's SHA256SUMS.txt;
 * large files are fetched over several connections at once (--connections),
@@ -15,10 +15,10 @@ Works on Windows without wget, and survives flaky connections:
     python scripts/download_physionet.py mimic4                   # credentialed
     python scripts/download_physionet.py eicu zigong
 
-Credentialed datasets are downloaded with PhysioNet's official client
-(`pip install physionet`), which handles your login: run `physionet login`
-once first. This script then calls it with the right file selection, 8
-parallel downloads and the output folder under POH_DATA_ROOT.
+For credentialed datasets, sign in once with PhysioNet's official client:
+`physionet login`. This script reuses that sign-in. Every file resumes from the
+byte where its connection dropped and keeps retrying for as long as data
+arrives, which matters when PhysioNet cuts transfers after a few MB.
 """
 
 from __future__ import annotations
@@ -123,7 +123,9 @@ def download(session: requests.Session, url: str, dest: Path, size: int | None, 
     """Download url to dest, resuming a partial .part file after any dropped connection."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
-    for attempt in range(1, retries + 1):
+    attempt = 0
+    while attempt < retries:
+        attempt += 1
         have = part.stat().st_size if part.exists() else 0
         if size is not None and have == size:
             break
@@ -145,13 +147,13 @@ def download(session: requests.Session, url: str, dest: Path, size: int | None, 
             if size is None or part.stat().st_size == size:
                 break
         except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError) as e:
-            wait = min(60, 3 * attempt)
-            print(
-                f"\n    connection dropped ({e.__class__.__name__}); resuming in {wait}s (attempt {attempt}/{retries})"
-            )
+            if (part.stat().st_size if part.exists() else 0) > have:
+                attempt = 0  # data arrived before the drop: keep resuming
+            wait = min(60, 3 * max(attempt, 1))
+            print(f"\n    connection dropped ({e.__class__.__name__}); resuming in {wait}s")
             time.sleep(wait)
     else:
-        raise SystemExit(f"Gave up on {url} after {retries} attempts. Rerun the command to continue.")
+        raise SystemExit(f"Gave up on {url} after {retries} attempts without progress. Rerun to continue.")
     print()
     part.replace(dest)
 
@@ -172,7 +174,9 @@ def download_segmented(session: requests.Session, url: str, dest: Path, size: in
     def fetch(i: int) -> None:
         start, end = bounds[i]
         want = end - start + 1
-        for attempt in range(1, retries + 1):
+        attempt = 0
+        while attempt < retries:
+            attempt += 1
             have = parts[i].stat().st_size if parts[i].exists() else 0
             if have >= want:
                 return
@@ -187,8 +191,11 @@ def download_segmented(session: requests.Session, url: str, dest: Path, size: in
                             with lock:
                                 progress[i] += len(chunk)
             except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError):
-                time.sleep(min(60, 3 * attempt))
-        raise SystemExit(f"Gave up on part {i} of {url}. Rerun the command to continue.")
+                if (parts[i].stat().st_size if parts[i].exists() else 0) > have:
+                    attempt = 0  # data arrived before the drop: keep resuming
+                time.sleep(min(60, 3 * max(attempt, 1)))
+        if (parts[i].stat().st_size if parts[i].exists() else 0) < want:
+            raise SystemExit(f"Gave up on part {i} of {url} after {retries} attempts without progress. Rerun.")
 
     stop = threading.Event()
 
@@ -250,6 +257,24 @@ def wanted(rel: str, only: list[str] | None, exclude: list[str]) -> bool:
     return not any(top == pat or Path(rel).match(pat) for pat in exclude)
 
 
+def login_session() -> requests.Session:
+    """A requests session signed in with the login saved by `physionet login`.
+
+    PhysioNet only accepts credentialed downloads from clients it recognises, so
+    this borrows the official client's signed-in session and runs this script's
+    resumable, multi-connection downloader on top of it.
+    """
+    try:
+        from physionet.api.client import PhysioNetClient
+    except ImportError as e:
+        raise SystemExit("Install PhysioNet's client first:  pip install physionet   then:  physionet login") from e
+    client = PhysioNetClient()
+    if client.auth_method is None:
+        raise SystemExit("Not signed in. Run `physionet login` first, then rerun this command.")
+    client.session.headers["Accept"] = "*/*"
+    return client.session
+
+
 def official_client(name: str, only: list[str] | None, data_root: Path, retries: int = 20) -> None:
     """Download a credentialed dataset with PhysioNet's own `physionet` client."""
     import shutil
@@ -280,7 +305,10 @@ def main() -> None:
     ap.add_argument("--only", nargs="+", help="only these top-level folders or files, e.g. hosp icu")
     ap.add_argument("--all", action="store_true", help="download everything, including skipped extras")
     ap.add_argument("--retries", type=int, default=30, help="resume attempts per file / restarts of the client")
-    ap.add_argument("--connections", type=int, default=4, help="parallel connections for each large open file")
+    ap.add_argument("--connections", type=int, default=4, help="parallel connections for each large file")
+    ap.add_argument(
+        "--official-client", action="store_true", help="use `physionet download` instead of this resumable downloader"
+    )
     ap.add_argument("--large-mb", type=float, default=50, help="files above this size use parallel connections")
     args = ap.parse_args()
 
@@ -288,9 +316,11 @@ def main() -> None:
     check_outside_project(paths)
     session = requests.Session()
     session.headers["User-Agent"] = "poh-downloader"
+    if any(not DATASETS[d][2] for d in args.datasets) and not args.official_client:
+        session = login_session()
     for name in args.datasets:
         slug, version, open_access = DATASETS[name]
-        if not open_access:
+        if not open_access and args.official_client:
             official_client(
                 name, None if args.all else (args.only or DEFAULT_ONLY.get(name)), paths.data_root, args.retries
             )
