@@ -72,6 +72,12 @@ def main() -> None:
         db, ds = item.split("=", 1)
         raw[db] = str(paths.dataset(ds)) if ds in DATASETS else ds
     dbs = list(raw)
+    for db, folder in raw.items():
+        if not Path(folder).is_dir():
+            hint = next((n for n in DATASETS if str(paths.dataset(n)) == folder), "<dataset>")
+            raise SystemExit(
+                f"{db} data not found at {folder}.\nDownload it first: python scripts/download_physionet.py {hint}"
+            )
     w = (args.work or paths.work("deepehr", args.name)).resolve()
     if not (args.deepehr / "HarmoICU").is_dir():
         raise SystemExit(f"DeepEHR not found at {args.deepehr}. Run: git submodule update --init")

@@ -62,7 +62,7 @@ python scripts\download_physionet.py mimic4 --only hosp icu --user YOUR_PHYSIONE
 python scripts\download_physionet.py eicu zigong --user YOUR_PHYSIONET_USERNAME
 ```
 
-The first line needs no login (open demos). The others ask for your PhysioNet password.
+The first line needs no login (open demos). The others ask for your PhysioNet password. Downloads resume after dropped connections: just rerun the command. If PhysioNet is slow, use Google Cloud instead: [docs/data_download.md](docs/data_download.md).
 
 ## Run
 

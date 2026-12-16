@@ -1,11 +1,17 @@
 """Download PhysioNet datasets into POH_DATA_ROOT, outside the project folder.
 
-Works on Windows without wget. Resumes: files that already exist with the right
-size are skipped, so rerun it after an interruption.
+Works on Windows without wget, and survives flaky connections:
 
-    python scripts/download_physionet.py eicu_demo mimic4_demo          # open, no login
-    python scripts/download_physionet.py mimic4 --only hosp icu         # asks for your PhysioNet password
-    python scripts/download_physionet.py eicu zigong
+* a dropped connection is retried, and the download continues where it stopped
+  (HTTP Range), up to --retries times per file;
+* files that are already complete are skipped, so rerunning is always safe;
+* each finished file is checked against PhysioNet's SHA256SUMS.txt;
+* large files the project does not use (e.g. the SQLite copy of the eICU demo)
+  are skipped by default.
+
+    python scripts/download_physionet.py eicu_demo mimic4_demo                   # open, no login
+    python scripts/download_physionet.py mimic4 --user YOUR_USERNAME             # asks for your password
+    python scripts/download_physionet.py eicu zigong --user YOUR_USERNAME
 
 Your password is read with getpass and sent only to physionet.org.
 """
@@ -14,8 +20,10 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import hashlib
 import re
 import sys
+import time
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -27,11 +35,37 @@ from poh.config import DATASETS, check_outside_project, get_paths  # noqa: E402
 BASE = "https://physionet.org/files/"
 HREF = re.compile(r'href="([^"?#]+)"')
 
+# What the project needs from each dataset: top-level folders/files to keep.
+# None keeps everything. Override with --only / --all.
+EICU_TABLES = [
+    f"{t}.csv.gz"
+    for t in (
+        "patient",
+        "hospital",
+        "lab",
+        "diagnosis",
+        "nurseCharting",
+        "respiratoryCharting",
+        "vitalPeriodic",
+        "vitalAperiodic",
+        "infusionDrug",
+        "infusiondrug",
+        "medication",
+    )
+]
+DEFAULT_ONLY: dict[str, list[str] | None] = {
+    "mimic4": ["hosp", "icu"],
+    "mimic4_demo": ["hosp", "icu"],
+    "eicu": EICU_TABLES,
+    "eicu_demo": EICU_TABLES,
+}
+# Never needed: SQLite/database dumps duplicate the CSV files.
+DEFAULT_EXCLUDE = ["sqlite", "*.sqlite3.gz", "*.db", "*.sql"]
+
 
 def list_files(session: requests.Session, url: str, prefix: str = ""):
     """Yield (relative_path, url) for every file under a PhysioNet directory listing."""
-    r = session.get(url, timeout=60)
-    r.raise_for_status()
+    r = get_with_retry(session, url)
     for href in HREF.findall(r.text):
         if href.startswith(("/", "http", "..")) or href == "./":
             continue
@@ -41,26 +75,99 @@ def list_files(session: requests.Session, url: str, prefix: str = ""):
             yield prefix + href, urljoin(url, href)
 
 
+def get_with_retry(session: requests.Session, url: str, retries: int = 5) -> requests.Response:
+    for attempt in range(1, retries + 1):
+        try:
+            r = session.get(url, timeout=60)
+            if r.status_code == 401 or r.status_code == 403:
+                raise SystemExit(f"Access denied for {url}. Check your username/password and that the DUA is signed.")
+            r.raise_for_status()
+            return r
+        except (requests.ConnectionError, requests.Timeout) as e:
+            if attempt == retries:
+                raise
+            print(f"    connection problem ({e.__class__.__name__}), retrying in {2 * attempt}s")
+            time.sleep(2 * attempt)
+    raise RuntimeError("unreachable")
+
+
 def remote_size(session: requests.Session, url: str) -> int | None:
-    r = session.head(url, timeout=60, allow_redirects=True)
-    return int(r.headers["Content-Length"]) if r.ok and "Content-Length" in r.headers else None
+    for attempt in range(3):
+        try:
+            r = session.head(url, timeout=60, allow_redirects=True)
+            if r.ok and "Content-Length" in r.headers:
+                return int(r.headers["Content-Length"])
+            return None
+        except (requests.ConnectionError, requests.Timeout):
+            time.sleep(2 * (attempt + 1))
+    return None
 
 
-def download(session: requests.Session, url: str, dest: Path) -> None:
+def download(session: requests.Session, url: str, dest: Path, size: int | None, retries: int) -> None:
+    """Download url to dest, resuming a partial .part file after any dropped connection."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_suffix(dest.suffix + ".part")
-    with session.get(url, stream=True, timeout=120) as r:
-        r.raise_for_status()
-        total = int(r.headers.get("Content-Length", 0))
-        done = 0
-        with open(tmp, "wb") as f:
-            for chunk in r.iter_content(chunk_size=1 << 20):
-                f.write(chunk)
-                done += len(chunk)
-                if total:
-                    print(f"\r    {done / 1e6:8.1f} / {total / 1e6:.1f} MB", end="", flush=True)
+    part = dest.with_name(dest.name + ".part")
+    for attempt in range(1, retries + 1):
+        have = part.stat().st_size if part.exists() else 0
+        if size is not None and have == size:
+            break
+        headers = {"Range": f"bytes={have}-"} if have else {}
+        try:
+            with session.get(url, stream=True, timeout=(30, 120), headers=headers) as r:
+                if r.status_code == 416:  # nothing left to send: the part file is complete or bad
+                    part.unlink()
+                    continue
+                r.raise_for_status()
+                mode = "ab" if (have and r.status_code == 206) else "wb"
+                done = have if mode == "ab" else 0
+                with open(part, mode) as f:
+                    for chunk in r.iter_content(chunk_size=1 << 20):
+                        f.write(chunk)
+                        done += len(chunk)
+                        if size:
+                            print(f"\r    {done / 1e6:8.1f} / {size / 1e6:.1f} MB", end="", flush=True)
+            if size is None or part.stat().st_size == size:
+                break
+        except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError) as e:
+            wait = min(60, 3 * attempt)
+            print(
+                f"\n    connection dropped ({e.__class__.__name__}); resuming in {wait}s (attempt {attempt}/{retries})"
+            )
+            time.sleep(wait)
+    else:
+        raise SystemExit(f"Gave up on {url} after {retries} attempts. Rerun the command to continue.")
     print()
-    tmp.replace(dest)
+    part.replace(dest)
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def load_checksums(session: requests.Session, url: str) -> dict[str, str]:
+    try:
+        r = session.get(url + "SHA256SUMS.txt", timeout=60)
+    except requests.RequestException:
+        return {}
+    if not r.ok:
+        return {}
+    sums = {}
+    for line in r.text.splitlines():
+        parts = line.split(maxsplit=1)
+        if len(parts) == 2:
+            sums[parts[1].lstrip("*").strip()] = parts[0].lower()
+    return sums
+
+
+def wanted(rel: str, only: list[str] | None, exclude: list[str]) -> bool:
+    top = rel.split("/")[0]
+    if only is not None and top not in only and rel not in only:
+        return False
+    return not any(top == pat or Path(rel).match(pat) for pat in exclude)
 
 
 def main() -> None:
@@ -68,6 +175,8 @@ def main() -> None:
     ap.add_argument("datasets", nargs="+", choices=list(DATASETS))
     ap.add_argument("--user", help="PhysioNet username (needed for credentialed datasets)")
     ap.add_argument("--only", nargs="+", help="only these top-level folders or files, e.g. hosp icu")
+    ap.add_argument("--all", action="store_true", help="download everything, including skipped extras")
+    ap.add_argument("--retries", type=int, default=30, help="resume attempts per file")
     args = ap.parse_args()
 
     paths = get_paths()
@@ -81,17 +190,27 @@ def main() -> None:
     for name in args.datasets:
         slug, version, _ = DATASETS[name]
         root = paths.dataset(name)
-        print(f"[{name}] {BASE}{slug}/{version}/ -> {root}")
-        for rel, url in list_files(session, f"{BASE}{slug}/{version}/"):
-            if args.only and rel.split("/")[0] not in args.only:
+        base = f"{BASE}{slug}/{version}/"
+        only = None if args.all else (args.only or DEFAULT_ONLY.get(name))
+        exclude = [] if args.all else DEFAULT_EXCLUDE
+        print(f"[{name}] {base} -> {root}")
+        sums = load_checksums(session, base)
+        n_new = n_skip = 0
+        for rel, url in list_files(session, base):
+            if not wanted(rel, only, exclude):
                 continue
             dest = root / rel
             size = remote_size(session, url)
-            if dest.exists() and size is not None and dest.stat().st_size == size:
+            if dest.exists() and (size is None or dest.stat().st_size == size):
+                n_skip += 1
                 continue
             print(f"  {rel}")
-            download(session, url, dest)
-        print(f"[{name}] done")
+            download(session, url, dest, size, args.retries)
+            if rel in sums and sha256(dest) != sums[rel]:
+                dest.unlink()
+                raise SystemExit(f"Checksum mismatch for {rel}; deleted it. Rerun the command to fetch it again.")
+            n_new += 1
+        print(f"[{name}] done: {n_new} downloaded, {n_skip} already complete")
 
 
 if __name__ == "__main__":
