@@ -64,7 +64,7 @@ def simulate_inputs(n: int = 30, seed: int = 0):
             "kind": "original",
             "site": "",
             "ordering_distance": np.nan,
-            "mean_abs_delta_risk": 0.0,
+            "mean_abs_delta_logit": 0.0,
             "alarm_rate": 0.10,
         }
     ]
@@ -76,7 +76,7 @@ def simulate_inputs(n: int = 30, seed: int = 0):
                 "kind": "hospital",
                 "site": site,
                 "ordering_distance": dist[i],
-                "mean_abs_delta_risk": prof[i],
+                "mean_abs_delta_logit": prof[i],
                 "alarm_rate": 0.10 + 0.04 * (dist[i] - 1) + rng.normal(0, 0.01),
             },
             {
@@ -84,7 +84,7 @@ def simulate_inputs(n: int = 30, seed: int = 0):
                 "kind": "control",
                 "site": site,
                 "ordering_distance": dist[i],
-                "mean_abs_delta_risk": ctrl[i],
+                "mean_abs_delta_logit": ctrl[i],
                 "alarm_rate": 0.10 + rng.normal(0, 0.01),
             },
         ]
@@ -153,7 +153,7 @@ def fig_stress(stress: pd.DataFrame, out: Path, template: bool):
     ax.scatter(w["hospital"], y, s=30, color=ORANGE, label="Hospital's ordering habits", zorder=3)
     ax.set_yticks(y, w.index, fontsize=6.5)
     ax.set_ylabel("eICU hospital (closest to MIMIC-IV ordering at the bottom)", color=INK, fontsize=8)
-    ax.set_xlabel("Mean |change in predicted mortality risk|", color=INK, fontsize=9)
+    ax.set_xlabel("Mean |change in predicted risk| (log-odds)", color=INK, fontsize=9)
     ax.legend(frameon=False, fontsize=8, loc="lower right")
     r = hyp.h2_profile_vs_control(stress)
     finish(
@@ -171,7 +171,7 @@ def fig_dose(stress: pd.DataFrame, out: Path, template: bool):
     style(ax, grid="both")
     ax.scatter(w["ordering_distance"], w["hospital"], s=36, color=ORANGE, edgecolor="white", linewidth=1)
     ax.set_xlabel("Ordering distance from MIMIC-IV (mean |log rate difference|)", color=INK, fontsize=9)
-    ax.set_ylabel("Mean |change in predicted risk|", color=INK, fontsize=9)
+    ax.set_ylabel("Mean |change in predicted risk| (log-odds)", color=INK, fontsize=9)
     ax.set_ylim(bottom=0)
     r = hyp.h3_dose_response(stress)
     finish(

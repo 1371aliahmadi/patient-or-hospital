@@ -82,10 +82,11 @@ For each hospital *h* and lab *ℓ*, the ordering rate *r(h, ℓ)* is the number
 
 For each eICU hospital *h*, each MIMIC-IV test stay is replayed as if *h* had ordered its labs (`poh.stress.shift_events`). For lab *ℓ*, let ρ = *r(h, ℓ)* / *r*(MIMIC-IV, ℓ), clipped to [0.01, 10].
 
-- If ρ < 1, each recorded result is kept with probability ρ.
-- If ρ > 1, extra results are added at Poisson rate (ρ − 1) times the stay's own rate, at uniform times in the window. Their values are linearly interpolated from the patient's own results, so no new physiology is invented.
+The confirmatory replay removes results only. If ρ < 1, each recorded result is kept with probability ρ; if ρ ≥ 1, the lab is left as recorded. Only real results are deleted, so no physiology is invented. An exploratory replay also adds results when ρ > 1 (Poisson rate (ρ − 1) times the stay's own rate, values interpolated from the patient's own results); it cannot add a lab the stay never had.
 
-The **matched control** uses one common ratio for all labs, chosen so the expected total number of lab results equals the hospital scenario's. A difference between scenario and control is therefore due to *which* tests change, not *how many*. Every scenario is re-encoded with the frozen encoder and scored with the frozen head. The metrics are mean |Δ risk|, mean Δ risk, AUROC, and the share of stays above the baseline alarm threshold.
+The **matched control** uses one common ratio for all labs, chosen so the expected total number of lab results equals the hospital scenario's. A difference between scenario and control is therefore due to *which* tests change, not *how many*. For H2b, each hospital is also replayed with its ratios applied to the discretionary labs only and to the routine labs only, each with its own matched control spread over all labs. Routine labs, ordered for nearly every patient, carry little of the clinician's worry and serve as a negative control [@shahin2026darkmatter]. INR has no event in DeepEHR's vocabulary and is left out of the replay.
+
+Every scenario is replayed with five random seeds, re-encoded with the frozen encoder and scored with the frozen head. The primary metric is the mean absolute change in the logit of predicted risk, averaged over seeds per stay and then over stays; the logit scale keeps stays near 0 or 1 from hiding change. We also report mean Δ risk, AUROC, and the share of stays above the baseline alarm threshold.
 
 ## 3.5 Real transfer
 

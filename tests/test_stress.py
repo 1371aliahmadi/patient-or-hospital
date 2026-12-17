@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from poh.stress import matched_uniform_ratios, rate_ratios, shift_events
+from poh.stress import delta_logit, matched_uniform_ratios, rate_ratios, removal_ratios, shift_events
 
 
 def _events():
@@ -55,3 +55,24 @@ def test_rate_ratios_and_matched_control():
     m = matched_uniform_ratios(r, pd.Series({"Lactate": 100, "Sodium": 400}))
     assert m.nunique() == 1
     assert m.iloc[0] == pytest.approx((0.1 * 100 + 1.0 * 400) / 500)
+
+
+def test_removal_ratios_never_add():
+    src = pd.Series({"Lactate": 0.5, "Sodium": 2.0})
+    r = removal_ratios(pd.Series({"Lactate": 2.0, "Sodium": 1.0}), src)
+    assert r["Lactate"] == 1.0 and r["Sodium"] == pytest.approx(0.5)
+
+
+def test_matched_control_over_all_labs():
+    r = pd.Series({"Lactate": 0.2})  # only lactate thinned
+    counts = pd.Series({"Lactate": 100, "Sodium": 300})
+    m = matched_uniform_ratios(r, counts, labs=["Lactate", "Sodium"])
+    assert set(m.index) == {"Lactate", "Sodium"} and m.nunique() == 1
+    # same expected events kept: 0.2*100 + 300 = 320 of 400
+    assert m.iloc[0] == pytest.approx(320 / 400)
+
+
+def test_delta_logit():
+    assert delta_logit(0.5, 0.5) == pytest.approx(0.0)
+    assert delta_logit(0.75, 0.5) == pytest.approx(np.log(3))
+    assert np.isfinite(delta_logit(1.0, 0.0))

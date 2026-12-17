@@ -6,6 +6,14 @@ DeepEHR encoder, and score it with a mortality head trained on the original
 TRAIN embeddings. A matched control with the same number of lab events, changed
 equally for every lab, runs next to each hospital.
 
+Scenarios follow docs/analysis_plan.md (amendment 1): removal-only replay by
+default; per hospital, its full profile (H2) and its profile on the discretionary
+or the routine labs only (H2b), each with a matched control; every scenario with
+--seeds random seeds. Change in risk is reported on the logit scale.
+
+Scores of every scenario and seed are cached under <mimic-run>/stress/scores/,
+so rerunning the same command after a crash continues where it stopped.
+
     python scripts/stress/run_stress.py --mimic-run mimic4 --eicu-run eicu --n-hospitals 20
 
 Inputs (under POH_WORK_ROOT/deepehr/):
@@ -38,7 +46,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from poh.config import get_paths, project_root  # noqa: E402
 from poh.harmo import lab_event_ids, load_stage1  # noqa: E402
 from poh.profiles import ordering_profile, profile_distance  # noqa: E402
-from poh.stress import matched_uniform_ratios, rate_ratios, shift_events  # noqa: E402
+from poh.stress import (  # noqa: E402
+    DISCRETIONARY_LABS,
+    ROUTINE_LABS,
+    delta_logit,
+    matched_uniform_ratios,
+    rate_ratios,
+    removal_ratios,
+    shift_events,
+)
 
 RUN_FILES = [
     "checkpoint_last.pt",
@@ -164,7 +180,15 @@ def main() -> None:
     ap.add_argument("--min-stays", type=int, default=100, help="eICU hospitals need this many stays for a profile")
     ap.add_argument("--alarm-rate", type=float, default=0.10, help="share of test stays alarmed at baseline")
     ap.add_argument("--device", default="cuda")
-    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--seed", type=int, default=0, help="first seed; seeds are seed, seed+1, ...")
+    ap.add_argument("--seeds", type=int, default=5, help="random replays per scenario (analysis plan: 5)")
+    ap.add_argument(
+        "--replay",
+        choices=["removal", "full"],
+        default="removal",
+        help="removal: thin only (confirmatory); full: also densify (exploratory)",
+    )
+    ap.add_argument("--no-groups", action="store_true", help="skip the H2b discretionary/routine scenarios")
     ap.add_argument("--deepehr", type=Path, default=project_root() / "third_party" / "DeepEHR")
     ap.add_argument("--out", type=Path)
     args = ap.parse_args()
@@ -207,39 +231,77 @@ def main() -> None:
         ids = [i for i in te_ids if i in emb.index]
         return pd.Series(head.predict_proba(scaler.transform(emb.loc[ids]))[:, 1], index=ids)
 
-    # 3. Scenarios: original re-encoded (sanity), then each hospital and its matched control.
-    scenarios = [("original", None, np.nan)]
-    for site in chosen:
-        r = rate_ratios(hosp.loc[site], src)
-        ratio = {id_of[n]: float(v) for n, v in r.items() if n in id_of}
-        ctrl = matched_uniform_ratios(r, m_count)
-        ctrl_ratio = {id_of[n]: float(v) for n, v in ctrl.items() if n in id_of}
-        scenarios += [(f"hospital_{site}", ratio, dist[site]), (f"control_{site}", ctrl_ratio, dist[site])]
+    # 3. Scenarios (analysis plan, amendment 1).
+    make_ratios = removal_ratios if args.replay == "removal" else rate_ratios
+    groups = {} if args.no_groups else {"disc": DISCRETIONARY_LABS, "rout": ROUTINE_LABS}
+    plan_labs = [n for n in (*DISCRETIONARY_LABS, *ROUTINE_LABS) if n in names]
+    missing = sorted(set(DISCRETIONARY_LABS + ROUTINE_LABS) - set(names))
+    if missing:
+        print(f"[stress] WARNING: plan labs absent from both databases' lab events: {missing}")
 
-    p0 = None
-    rows = []
-    for name, ratio, d in scenarios:
-        scn = mrun / "stress" / name
-        make_scenario_dataset(dataset, scn / "dataset", test_ids, ratio, args.seed)
+    def as_ids(r: pd.Series) -> dict[int, float]:
+        return {id_of[n]: float(v) for n, v in r.items() if n in id_of}
+
+    scenarios = []  # (kind, site, ratio_by_event)
+    for site in chosen:
+        r = make_ratios(hosp.loc[site], src)
+        scenarios += [("hospital", site, as_ids(r)), ("control", site, as_ids(matched_uniform_ratios(r, m_count)))]
+        for g, labs in groups.items():
+            rg = r.reindex([n for n in labs if n in r.index])
+            if rg.empty:
+                continue
+            ctrl = matched_uniform_ratios(rg, m_count, labs=[n for n in plan_labs if n in r.index])
+            scenarios += [(g, site, as_ids(rg)), (f"{g}ctrl", site, as_ids(ctrl))]
+    print(
+        f"[stress] {len(scenarios)} scenarios x {args.seeds} seeds + original = "
+        f"{1 + len(scenarios) * args.seeds} encoder runs ({args.replay} replay)"
+    )
+
+    cache = mrun / "stress" / "scores"  # patient-level: stays outside the repo
+    cache.mkdir(parents=True, exist_ok=True)
+
+    def run(name: str, ratio: dict[int, float] | None, seed: int) -> pd.Series:
+        f = cache / f"{name}__seed{seed}.parquet"
+        if f.exists():
+            return pd.read_parquet(f)["p"]
+        scn = mrun / "stress" / "work"
+        make_scenario_dataset(dataset, scn / "dataset", test_ids, ratio, seed)
         p = score(encode(scn, scn / "dataset", model_run, args.deepehr, args.device, stats))
-        if p0 is None:
-            p0 = p
-            threshold = float(np.quantile(p0, 1 - args.alarm_rate))
-        common = p.index.intersection(p0.index)
+        p.to_frame("p").to_parquet(f)
+        return p
+
+    # 4. The original, re-encoded unchanged, is the baseline and sets the alarm threshold.
+    p0 = run("original", None, args.seed)
+    threshold = float(np.quantile(p0, 1 - args.alarm_rate))
+
+    def summarise(kind: str, site, d: float, ps: list[pd.Series]) -> dict:
+        common = p0.index
+        for p in ps:
+            common = common.intersection(p.index)
+        P = np.column_stack([p.loc[common].to_numpy() for p in ps])  # stays x seeds
+        base = p0.loc[common].to_numpy()[:, None]
+        dl, dr = delta_logit(P, base), P - base
         y = labels.loc[common]
-        rows.append(
-            {
-                "scenario": name,
-                "kind": name.split("_")[0],
-                "site": name.split("_", 1)[1] if "_" in name else "",
-                "ordering_distance": d,
-                "auroc": roc_auc_score(y, p.loc[common]) if y.nunique() == 2 else np.nan,
-                "mean_abs_delta_risk": float((p.loc[common] - p0.loc[common]).abs().mean()),
-                "mean_delta_risk": float((p.loc[common] - p0.loc[common]).mean()),
-                "alarm_rate": float((p.loc[common] >= threshold).mean()),
-                "n": len(common),
-            }
-        )
+        auc = float(np.mean([roc_auc_score(y, P[:, k]) for k in range(P.shape[1])])) if y.nunique() == 2 else np.nan
+        return {
+            "scenario": f"{kind}_{site}" if site != "" else kind,
+            "kind": kind,
+            "site": site,
+            "ordering_distance": d,
+            "seeds": P.shape[1],
+            "auroc": auc,
+            "mean_abs_delta_logit": float(np.abs(dl).mean(axis=1).mean()),
+            "mean_delta_logit": float(dl.mean()),
+            "mean_abs_delta_risk": float(np.abs(dr).mean(axis=1).mean()),
+            "mean_delta_risk": float(dr.mean()),
+            "alarm_rate": float((P >= threshold).mean()),
+            "n": len(common),
+        }
+
+    rows = [summarise("original", "", np.nan, [p0])]
+    for kind, site, ratio in scenarios:
+        ps = [run(f"{kind}_{site}", ratio, args.seed + k) for k in range(args.seeds)]
+        rows.append(summarise(kind, site, dist[site], ps))
         print(f"[stress] {rows[-1]}")
         pd.DataFrame(rows).to_csv(out / "stress_summary.csv", index=False)
     print(f"[stress] wrote {out / 'stress_summary.csv'}")

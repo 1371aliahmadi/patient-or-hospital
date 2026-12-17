@@ -40,7 +40,7 @@ def _summary(effect, n=20, seed=0):
             "kind": "original",
             "site": "",
             "ordering_distance": np.nan,
-            "mean_abs_delta_risk": 0.0,
+            h.METRIC: 0.0,
         }
     ]
     for i in range(n):
@@ -50,7 +50,7 @@ def _summary(effect, n=20, seed=0):
                 "kind": "hospital",
                 "site": str(i),
                 "ordering_distance": dist[i],
-                "mean_abs_delta_risk": hosp[i],
+                h.METRIC: hosp[i],
             }
         )
         rows.append(
@@ -59,7 +59,7 @@ def _summary(effect, n=20, seed=0):
                 "kind": "control",
                 "site": str(i),
                 "ordering_distance": dist[i],
-                "mean_abs_delta_risk": ctrl[i],
+                h.METRIC: ctrl[i],
             }
         )
     return pd.DataFrame(rows)
@@ -88,3 +88,26 @@ def test_h5_and_holm():
     assert h.h5_budget_breaches(pd.Series([0.10, 0.11, 0.13, 0.20]))["estimate"] == 0.5
     adj = h.holm(pd.Series({"a": 0.01, "b": 0.04, "c": 0.03}))
     assert adj["a"] == 0.03 and adj["c"] == 0.06 and adj["b"] == 0.06
+
+
+def _summary_groups(disc_effect, n=20, seed=3):
+    rng = np.random.default_rng(seed)
+    rows = []
+    for i in range(n):
+        base = rng.uniform(0.05, 0.1)
+        for kind, v in (
+            ("disc", base * (1 + disc_effect)),
+            ("discctrl", base),
+            ("rout", base * 1.02 + rng.normal(0, 0.002)),
+            ("routctrl", base),
+        ):
+            rows.append({"kind": kind, "site": str(i), "ordering_distance": 1.0, h.METRIC: v + rng.normal(0, 0.002)})
+    return pd.DataFrame(rows)
+
+
+def test_h2b_detects_discretionary_effect():
+    assert h.h2b_discretionary_vs_routine_labs(_summary_groups(1.0))["supported"]
+
+
+def test_h2b_null_when_groups_equal():
+    assert h.h2b_discretionary_vs_routine_labs(_summary_groups(0.02))["p_value"] > 0.01
