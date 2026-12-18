@@ -1,6 +1,6 @@
 # Pre-registered analysis plan
 
-**Status:** frozen before any full-data result exists. The git commit that adds this file is its timestamp. **Amendment 1 (17 Dec 2026)**, also before any full-data result, changed H2 and H3, added H2b and extended the exploratory list. The reasons are in `docs/deviations.md`. This version is registered on OSF (link added when registered).
+**Status:** frozen before any full-data result exists. The git commit that adds this file is its timestamp. **Amendment 1 (17 Dec 2026)**, also before any full-data result, changed H2 and H3, added H2b and extended the exploratory list. **Amendment 2 (18 Dec 2026)**, before any full-data result, added the training-diversity extension (section 6b) and the cross-country extension (section 6c); none of the section 6c datasets beyond MIMIC-IV, eICU and Zigong had been downloaded. The reasons are in `docs/deviations.md`. This version is registered on OSF (link added when registered).
 Results from the open eICU demo (46 hospitals, 861 stays) were seen before writing it and helped choose the hypotheses. They are not part of the confirmatory analysis.
 
 **Why pre-register?** With many hospitals, labs and metrics, there is always *some* split that looks significant. Writing down the hypotheses, metrics, tests and thresholds now, before the real data is in, means a "yes" later is believable. Anything we decide after seeing results is labelled *exploratory*.
@@ -85,7 +85,60 @@ H1 and H2 are primary and each is tested at α = 0.05. H2b, H3, H4, H5 and the b
 - Clock-time shifts (morning rounds) as a separate stress.
 - Explanation check: plant a timing shortcut, test whether Integrated Gradients and SmoothGrad find it, then try timing-invariance augmentation as a fix.
 - Hourly alarms with snooze (`poh.alarms.optimise_threshold_snooze`), once rolling-window scoring exists.
-- Official DeepEHR weights (8 databases), if access is granted.
+- Official DeepEHR weights (8 databases), if access is granted. They were trained on eICU, so they are compared on the stress test (H2 design) only, not on real transfer.
+
+## 6b. Extension E1: does training on more hospitals reduce the dependence? (pre-specified, exploratory)
+
+**Question.** If the encoder is pretrained on patients from more hospitals, does it react less to ordering habits?
+
+**Hospital split.** eICU hospitals with ≥ 100 stays are split at random (seed 2026), stratified by region and teaching status, into a *training pool* (half) and *held-out* hospitals (half). The split is drawn and committed before any eICU outcome is looked at. Held-out hospitals never enter any E1 training set.
+
+**Training sets.** Every E1 model is pretrained on 20,000 stays, so size is fixed and only diversity changes:
+- k = 0: 20,000 MIMIC-IV TRAIN stays.
+- k = 5, 20, 50: 15,000 MIMIC-IV TRAIN stays plus 5,000 eICU stays drawn evenly from k pool hospitals. The sets are nested (the 5 hospitals are among the 20, the 20 among the 50). A hospital with fewer stays than its share gives all it has, and the shortfall is spread evenly over the others in the set.
+- Each k is pretrained with 3 seeds (12 models). Same architecture and settings as the main model, except the stay count. The mortality head is fitted on the same 15,000 MIMIC-IV stays' embeddings for every model, so the head never sees eICU outcomes.
+
+**Evaluation, on held-out hospitals only.** For each model: the H2 removal-only stress test (median profile/control ratio of mean |Δ logit| across held-out hospitals) and real transfer (median per-hospital AUROC).
+
+**Analysis.** Trend across k with a mixed model (k as an ordinal fixed effect, pretraining seed as a random effect), reported with 95% confidence intervals and no p-value. The pre-specified expectation is that the profile/control ratio falls as k rises. Because E1 is exploratory, a flat or rising curve is reported as found.
+
+**Cost note.** If 12 pretrainings exceed the available GPU time, seeds are cut before k values, and the cut is logged in `docs/deviations.md` before E1 results are seen.
+
+## 6c. Extension E2: training and testing across countries (pre-specified, exploratory)
+
+**Question.** Does a model trained in some countries depend more on ordering habits in a country it has never seen, and is diversity across countries worth more than diversity within one country?
+
+**Datasets.** USA: MIMIC-IV, eICU (pool and held-out hospitals from section 6b), NWICU. Europe: HiRID (Bern), SICdb (Salzburg). Asia, *test only*: INSPIRE (Seoul, surgical patients), Zigong (infection patients). Not used: MIMIC-III (same hospital as MIMIC-IV) and EHRSHOT (not an ICU cohort). Asian sites are never trained on because their populations are narrow and small; they are always an unseen country.
+
+**Outcome.** ICU mortality from the first 48 h, for every E2 model and site (HiRID has no in-hospital mortality).
+
+**Harmonisation, fixed before any E2 outcome is looked at.**
+1. *Mapping extension.* Observation types, including the plan's labs, that HarmoICU leaves unmapped for NWICU, HiRID, SICdb or INSPIRE are added from each database's own variable dictionary; Zigong gets its own reader. Every added mapping is listed in `docs/mapping_extensions.md` with source IDs, unit conversion and a check that its median and 5th/95th percentiles are clinically plausible next to MIMIC-IV's.
+2. *Common vocabulary.* E2 models use only event types recorded in at least 1% of stays in every E2 database after step 1. The coverage table is reported. The E2 lab set is the plan's labs that are in the common vocabulary.
+3. *Exclusion rule.* A database that after step 1 still supplies fewer than 10 of the 14 replayable plan labs leaves E2.
+4. *Structural vs habitual missingness.* One training mix (A3) is also pretrained on each database's full vocabulary (A3-full), so a database never recording a test can be compared with hospitals ordering it differently.
+
+**Training mixes.** 20,000 stays each, 3 pretraining seeds, same settings as section 6b; the ICU-mortality head is fitted on the mix's own TRAIN embeddings. If a database has too few stays, the shortfall is filled evenly from the other databases of the same region.
+- A1, USA: 10,000 MIMIC-IV + 5,000 eICU pool + 5,000 NWICU.
+- A2, Europe: 10,000 HiRID + 10,000 SICdb.
+- A3, USA + Europe: 5,000 MIMIC-IV + 2,500 eICU pool + 2,500 NWICU + 5,000 HiRID + 5,000 SICdb.
+- A3-full: A3 with full vocabularies.
+That is 4 mixes x 3 seeds = 12 pretrainings.
+
+**Test sites.** eICU held-out hospitals; the TEST splits of MIMIC-IV, NWICU, HiRID and SICdb when they are not in the model's training mix; INSPIRE; Zigong.
+
+**Metrics.** (i) Stress test: TEST stays of the model's own training databases replayed (removal-only, 5 seeds) under each test site's ordering profile, with a matched control, giving a profile/control ratio of mean |Δ logit| per test site. (ii) Real transfer: AUROC and calibration-in-the-large per test site.
+
+**Questions, all exploratory, reported with 95% confidence intervals and no p-values.**
+- Q1. Do ordering profiles differ more between countries' sites than between eICU hospitals? (Descriptive, no model.)
+- Q2. At the same size, does A3 (USA + Europe) depend less on ordering habits and transfer better than A1 (USA only) on Asian sites and eICU held-out hospitals?
+- Q3. Is transfer symmetric: A1 tested on Europe vs A2 tested on the USA?
+- Q4. How much worse are A3-full than A3 on unseen sites (structural vs habitual missingness)?
+- Q5. Can a linear probe on A3 embeddings tell which database a stay came from? Reported with the caveat that decodable is not the same as used; the stress test stays the main evidence.
+
+**Interpretation.** Outside the USA each region is one or two hospitals, and the sites differ in population and years (for example NWICU covers 2020-2022 and is COVID-rich). Results are about those sites, not about "European" or "Asian" practice. Real-transfer differences are reported as consistent or inconsistent with ordering-driven failure; the stress test, which keeps patients fixed, carries the causal claim.
+
+**Cost note.** As in section 6b: if pretrainings exceed the available GPU time, seeds are cut before mixes, logged before results are seen.
 
 ## 7. Rules we follow
 
