@@ -23,6 +23,27 @@ The script reuses that sign-in with its own downloader: every file continues fro
 
 Open demos (`eicu_demo`, `mimic4_demo`) are downloaded by the script itself, with resume after dropped connections.
 
+## Faster: Google BigQuery (free, no credit card)
+
+PhysioNet serves credentialed files from its own servers, which can be very slow for multi-GB files. It also hosts MIMIC-IV and eICU on Google BigQuery, where they download much faster. `scripts\download_bigquery.py` copies the tables into the same folders as a normal download.
+
+One-time setup:
+
+1. PhysioNet → Settings → **Emails**: add and verify a Google (Gmail) address.
+2. On the [MIMIC-IV](https://physionet.org/content/mimiciv/3.1/) and [eICU](https://physionet.org/content/eicu-crd/2.0/) pages, under **Files**: *Request access using Google BigQuery*.
+3. Open [BigQuery](https://console.cloud.google.com/bigquery) with that Google account and create a project. This is the free BigQuery sandbox; no billing account is needed. Note the **project ID**.
+4. `pip install -e ".[bigquery]"`
+
+Then (stop any PhysioNet download of the same dataset first):
+
+```
+python scripts\download_bigquery.py mimic4 --project YOUR_PROJECT_ID --list
+python scripts\download_bigquery.py mimic4 --project YOUR_PROJECT_ID
+python scripts\download_bigquery.py eicu --project YOUR_PROJECT_ID --only nurseCharting vitalPeriodic apachePatientResult
+```
+
+The first run opens your browser once to sign in to Google. `--list` shows the tables and sizes without downloading. Each table is written to a temporary file and kept only if its row count matches BigQuery's; finished tables are recorded in `_bigquery_manifest.json` and skipped on rerun. Files that already exist from a PhysioNet download are kept unless you name them with `--only` or pass `--overwrite`. The tables are read without running queries, so the sandbox's monthly query allowance is not used.
+
 ## Alternative: AWS
 
 The MIMIC-IV page offers AWS command-line access for credentialed users.
