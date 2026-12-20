@@ -1,5 +1,0 @@
-hypothesis,estimate,estimate_meaning,p_value,supported,verdict,n_hospitals,std_error,p_holm
-H2,2.029637115001333,"median ratio of mean |delta risk|, profile / matched control",9.313225746154785e-10,True,supported,30,,
-H3,0.6476084538375974,"Spearman rho, ordering distance vs mean |delta risk|",5.4728797897574335e-05,True,,30,,0.00010945759579514867
-H4,-0.03734709705730957,change in AUROC per unit of ordering distance,0.0012529061617077089,True,,30,0.010408774900588847,0.0012529061617077089
-H5,0.3,share of hospitals flagging more than 12% of stays,,True,,30,,

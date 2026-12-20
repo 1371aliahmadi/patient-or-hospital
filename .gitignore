@@ -29,3 +29,8 @@ notes/
 *.csv.gz
 # Patient data must never be inside the repo
 EHR-data/
+
+# Local files
+.Rhistory
+# Layout previews with made-up numbers (scripts/paper/make_figures.py --template)
+results/paper_template/
