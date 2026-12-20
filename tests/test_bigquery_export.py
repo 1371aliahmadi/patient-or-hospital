@@ -23,6 +23,13 @@ def test_only_is_case_insensitive():
     assert bq.wanted("anything", None)
 
 
+def test_timestamp_formatting_needs_no_timezone_database():
+    col = pa.array([datetime(2180, 7, 23, 14, 0, 5, 999999), None, datetime(2110, 1, 1)], pa.timestamp("us", tz="UTC"))
+    assert bq.format_timestamps(col).to_pylist() == ["2180-07-23 14:00:05", None, "2110-01-01 00:00:00"]
+    col_ns = pa.array([datetime(2180, 7, 23, 14, 0, 5)], pa.timestamp("ns"))
+    assert bq.format_timestamps(col_ns).to_pylist() == ["2180-07-23 14:00:05"]
+
+
 def test_timestamps_print_like_physionet(tmp_path):
     ts = [datetime(2180, 7, 23, 14, 0, 5), None]
     batch = pa.RecordBatch.from_arrays(

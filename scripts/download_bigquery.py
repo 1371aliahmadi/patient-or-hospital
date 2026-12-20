@@ -66,7 +66,6 @@ EICU_FILE_NAMES = [
 EICU_CASE = {n.lower(): n for n in EICU_FILE_NAMES}
 
 SCOPES = ["https://www.googleapis.com/auth/bigquery"]
-TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"  # as in the PhysioNet CSV files
 
 
 def file_name(dataset: str, table: str) -> str:
@@ -79,19 +78,33 @@ def wanted(table: str, only: list[str] | None) -> bool:
     return only is None or table.lower() in {o.lower().removesuffix(".csv.gz") for o in only}
 
 
+def format_timestamps(col):
+    """Timestamp column -> 'YYYY-MM-DD HH:MM:SS' strings, nulls kept.
+
+    Done with NumPy on the raw integer values, not Arrow's strftime: Arrow needs a
+    time-zone database for that on Windows, which most machines don't have. Values
+    are wall-clock times as stored (BigQuery TIMESTAMP columns are UTC)."""
+    import numpy as np
+    import pyarrow as pa
+
+    unit = col.type.unit
+    ints = col.cast(pa.int64())  # raw ticks since 1970; no time-zone lookup
+    mask = ints.is_null().to_numpy(zero_copy_only=False)
+    ticks = ints.fill_null(0).to_numpy(zero_copy_only=False)
+    secs = ticks.astype(f"datetime64[{unit}]").astype("datetime64[s]")
+    text = np.char.replace(np.datetime_as_string(secs, unit="s"), "T", " ")
+    return pa.array(text, type=pa.string(), mask=mask)
+
+
 def format_batch(batch):
     """Make a BigQuery Arrow batch print like PhysioNet's CSV: timestamps without
     fractional seconds or time zone, everything else unchanged."""
     import pyarrow as pa
-    import pyarrow.compute as pc
 
     cols = []
     for col, field in zip(batch.columns, batch.schema, strict=True):
         if pa.types.is_timestamp(field.type):
-            # Whole seconds and no zone: PhysioNet's CSVs have neither, and a zone-free
-            # cast needs no time-zone database (Windows).
-            col = col.cast(pa.timestamp("s"), safe=False)
-            col = pc.strftime(col, format=TIMESTAMP_FORMAT)
+            col = format_timestamps(col)
         cols.append(col)
     names = [f.name for f in batch.schema]
     return pa.RecordBatch.from_arrays(cols, names=names)
@@ -162,7 +175,7 @@ def export_table(client, bqs, table_id: str, dest: Path) -> int:
             break
         except Exception as e:  # Storage API refused (e.g. no billing in the sandbox): fall back once
             if use_storage:
-                print(f"    Storage Read API not available ({type(e).__name__}); using the standard API.")
+                print(f"    Storage Read API failed ({type(e).__name__}: {str(e)[:120]}); using the standard API.")
                 part.unlink(missing_ok=True)
                 continue
             raise

@@ -1,6 +1,6 @@
 # Pre-registered analysis plan
 
-**Status:** frozen before any full-data result exists. The git commit that adds this file is its timestamp. **Amendment 1 (17 Dec 2026)**, also before any full-data result, changed H2 and H3, added H2b and extended the exploratory list. **Amendment 2 (18 Dec 2026)**, before any full-data result, added the training-diversity extension (section 6b) and the cross-country extension (section 6c); none of the section 6c datasets beyond MIMIC-IV, eICU and Zigong had been downloaded. The reasons are in `docs/deviations.md`. This version is registered on OSF (link added when registered).
+**Status:** frozen before any full-data result exists. The git commit that adds this file is its timestamp. **Amendment 1 (17 Dec 2026)**, also before any full-data result, changed H2 and H3, added H2b and extended the exploratory list. **Amendment 2 (18 Dec 2026)**, before any full-data result, added the training-diversity extension (section 6b) and the cross-country extension (section 6c); **Amendment 4 (20 Dec 2026)**, before any model result, added a second open foundation model (section 6d) and the reporting plan (section 8); none of the section 6c datasets beyond MIMIC-IV, eICU and Zigong had been downloaded. The reasons are in `docs/deviations.md`. This version is registered on OSF (link added when registered).
 Results from the open eICU demo (46 hospitals, 861 stays) were seen before writing it and helped choose the hypotheses. They are not part of the confirmatory analysis.
 
 **Why pre-register?** With many hospitals, labs and metrics, there is always *some* split that looks significant. Writing down the hypotheses, metrics, tests and thresholds now, before the real data is in, means a "yes" later is believable. Anything we decide after seeing results is labelled *exploratory*.
@@ -140,6 +140,22 @@ That is 4 mixes x 3 seeds = 12 pretrainings.
 
 **Cost note.** As in section 6b: if pretrainings exceed the available GPU time, seeds are cut before mixes, logged before results are seen.
 
+## 6d. Extension E3: a second open foundation model on an hourly grid (pre-specified, exploratory)
+
+**Question.** Does a foundation model that sees ICU data as an hourly grid depend on ordering habits as much as one that reads raw, time-stamped events (DeepEHR)?
+
+**Model.** BAT (Bi-Axial Transformer; Jagd, DeVries and Winther, 2025), MIT licence, code at github.com/Katja-Jagd/YAIB. We use the released checkpoint pretrained on MIMIC-III + MIMIC-IV, the only released one that never saw eICU, so eICU hospitals are unseen for it as for our DeepEHR. The repository commit and the Hugging Face revision are pinned when downloaded. No other checkpoint is used.
+
+**Input.** The YAIB cohort built with ricu (hourly grid), with YAIB's own preprocessing.
+
+**Mortality head.** As in section 2: logistic regression (standardised embeddings, C = 0.1) on frozen embeddings of the first 48 h, fitted on MIMIC-IV TRAIN only, in-hospital mortality. If the YAIB cohort cannot give in-hospital mortality, ICU mortality is used and the change is stated.
+
+**Replay.** Removal-only, as in H2, applied to the hourly grid before YAIB's imputation: for each lab, each observed hourly cell is kept with probability min(ρ, 1), where ρ is the hospital's ordering-rate ratio from section 3. Matched control and 5 seeds as in H2. The labs are the plan's labs that exist in YAIB's variable set. Removing hourly cells approximates removing results, because these labs are rarely measured more than once an hour; the share of cells holding more than one result is reported.
+
+**Evaluation.** The H2, H2b and H3 designs on MIMIC-IV TEST stays, and real transfer (H4 design) on eICU hospitals. BAT's pretraining may have included these MIMIC-IV stays; the stress test measures the model's sensitivity, which this does not affect.
+
+**Comparison.** Per hospital, BAT's profile/control ratio against DeepEHR's (paired; median difference with 95% bootstrap CI, no p-value). Because BAT and our DeepEHR differ in both architecture and pretraining data, a difference is reported as a difference between the two released models, not as an effect of the grid alone.
+
 ## 7. Rules we follow
 
 1. The model, mortality head and thresholds are fixed on MIMIC-IV before any eICU or Zigong outcome is looked at.
@@ -147,3 +163,14 @@ That is 4 mixes x 3 seeds = 12 pretrainings.
 3. Hospitals are never dropped after seeing their results. The inclusion rules above are the only filter.
 4. Every change to this plan is logged in `docs/deviations.md` with a date and a reason, and the paper reports it.
 5. Only aggregate numbers leave the data machine (PhysioNet credentialed-data rules; see `docs/data_governance.md`).
+
+## 8. How results are reported
+
+The paper reports all analyses as one study, organised by question rather than by extension:
+
+1. Do hospitals (and countries) order tests differently? (H1, E2-Q1)
+2. Do ICU foundation models read those habits? (H2, H2b, H3; both models from E3)
+3. What reduces the dependence: more hospitals, hospitals from other countries, or a different way of encoding the data? (E1, E2, E3)
+4. What does it cost in practice: accuracy at new hospitals and alarm budgets? (H4, H5, E2 transfer)
+
+The labels H1-H5 and E1-E3 are internal. In every table and figure, each result is marked as confirmatory (H1-H5, tested as in sections 3 and 5) or exploratory (sections 6 to 6d, estimates with confidence intervals and no p-values), and the paper links to this plan and to `docs/deviations.md`.
