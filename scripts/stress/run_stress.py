@@ -44,6 +44,7 @@ from sklearn.preprocessing import StandardScaler
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from poh.config import get_paths, project_root  # noqa: E402
+from poh.deepehr_fixes import apply_all as apply_deepehr_fixes  # noqa: E402
 from poh.harmo import lab_event_ids, load_stage1  # noqa: E402
 from poh.profiles import ordering_profile, profile_distance  # noqa: E402
 from poh.stress import (  # noqa: E402
@@ -193,6 +194,7 @@ def main() -> None:
     ap.add_argument("--out", type=Path)
     args = ap.parse_args()
 
+    apply_deepehr_fixes(args.deepehr)
     paths = get_paths()
     mrun, erun = paths.work("deepehr", args.mimic_run), paths.work("deepehr", args.eicu_run)
     dataset, model_run = mrun / "dataset", mrun / "runs" / args.model

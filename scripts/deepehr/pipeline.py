@@ -36,6 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from poh.config import DATASETS, check_outside_project, get_paths, project_root  # noqa: E402
+from poh.deepehr_fixes import apply_all as apply_deepehr_fixes  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 STEPS = ["stage1", "stage2", "align", "labels", "package", "stats", "convert", "pretrain", "export", "mortality"]
@@ -82,6 +83,7 @@ def main() -> None:
     if not (args.deepehr / "HarmoICU").is_dir():
         raise SystemExit(f"DeepEHR not found at {args.deepehr}. Run: git submodule update --init")
     harmo, model_dir, test_dir = args.deepehr / "HarmoICU", args.deepehr / "DeepEHR", args.deepehr / "DeepEHR_test"
+    apply_deepehr_fixes(args.deepehr)
     emb = harmo / "dataset" / "type_embeddings"
     run_dir = w / "runs" / ("pilot" if args.pilot else "pretrain")
     py = lambda name: str(HERE / name)  # noqa: E731
