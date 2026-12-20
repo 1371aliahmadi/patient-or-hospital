@@ -16,6 +16,7 @@ dependencies = [
     "matplotlib>=3.8",
     "seaborn>=0.13",
     "scipy>=1.11",
+    "scikit-learn>=1.4",
     "requests>=2.31",
     "physionet>=0.11",
 ]

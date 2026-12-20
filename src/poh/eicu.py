@@ -95,3 +95,39 @@ def load_sites(root: str | Path) -> pd.DataFrame:
     """Hospital descriptors (size, teaching status, region). Not used by the model."""
     h = pd.read_csv(Path(root) / "hospital.csv.gz")
     return h.rename(columns={"hospitalid": "site"})
+
+
+BED_CATEGORIES = {"<100": 1, "100 - 249": 2, "250 - 499": 3, ">= 500": 4}
+
+
+def hospital_covariates(root: str | Path, stay_ids) -> pd.DataFrame:
+    """H4 adjustment covariates per hospital, over the given ICU stays (patientunitstayid).
+
+    apache_pred_mortality: mean APACHE IV predicted hospital mortality (-1 in eICU means missing).
+    median_age: '> 89' counts as 90. beds: size category 1-4 (<100 ... >=500).
+    teaching: 1 for teaching hospitals. Missing values stay missing.
+    """
+    root = Path(root)
+    ids = pd.Index(pd.Series(list(stay_ids)).astype("int64").unique())
+    p = pd.read_csv(root / "patient.csv.gz", usecols=["patientunitstayid", "hospitalid", "age"])
+    p = p[p["patientunitstayid"].isin(ids)]
+    age = pd.to_numeric(p["age"].replace("> 89", "90"), errors="coerce")
+    a = pd.read_csv(
+        root / "apachePatientResult.csv.gz",
+        usecols=["patientunitstayid", "apacheversion", "predictedhospitalmortality"],
+    )
+    a = a[(a["apacheversion"].astype(str) == "IV") & a["patientunitstayid"].isin(ids)]
+    pred = pd.to_numeric(a["predictedhospitalmortality"], errors="coerce").where(lambda s: s >= 0)
+    pred = pd.Series(pred.to_numpy(), index=a["patientunitstayid"].to_numpy())
+    site_of = p.set_index("patientunitstayid")["hospitalid"]
+    h = load_sites(root).set_index("site")
+    out = pd.DataFrame(
+        {
+            "apache_pred_mortality": pred.groupby(site_of.reindex(pred.index).to_numpy()).mean(),
+            "median_age": age.groupby(p["hospitalid"].to_numpy()).median(),
+        }
+    )
+    out["beds"] = h["numbedscategory"].map(BED_CATEGORIES).reindex(out.index)
+    out["teaching"] = h["teachingstatus"].map({True: 1.0, False: 0.0, "t": 1.0, "f": 0.0}).reindex(out.index)
+    out.index.name = "site"
+    return out

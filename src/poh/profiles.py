@@ -178,3 +178,14 @@ def profile_distance(profile: pd.DataFrame, eps: float = 0.05) -> pd.DataFrame:
     a = logp.to_numpy()
     d = np.abs(a[:, None, :] - a[None, :, :]).mean(axis=2)
     return pd.DataFrame(d, index=profile.index, columns=profile.index)
+
+
+def distance_to_source(source: pd.Series, profiles: pd.DataFrame, eps: float = 0.05) -> pd.Series:
+    """Ordering distance of each site in `profiles` from the `source` profile (e.g. MIMIC-IV).
+
+    Uses only the labs the source orders, so a lab the training hospital never
+    recorded cannot make a site look far away.
+    """
+    labs = [c for c in profiles.columns if source.get(c, 0) > 0]
+    both = pd.concat([source[labs].to_frame("__source__").T, profiles[labs]])
+    return profile_distance(both, eps)["__source__"].drop("__source__").rename("ordering_distance")

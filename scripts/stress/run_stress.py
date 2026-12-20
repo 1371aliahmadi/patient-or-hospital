@@ -27,10 +27,8 @@ Outputs:
 from __future__ import annotations
 
 import argparse
-import json
-import os
+import hashlib
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -38,15 +36,14 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
-from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
-from sklearn.preprocessing import StandardScaler
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from poh.config import get_paths, project_root  # noqa: E402
 from poh.deepehr_fixes import apply_all as apply_deepehr_fixes  # noqa: E402
+from poh.deepehr_run import MortalityHead, encode, load_embeddings, mortality_labels  # noqa: E402
 from poh.harmo import lab_event_ids, load_stage1  # noqa: E402
-from poh.profiles import ordering_profile, profile_distance  # noqa: E402
+from poh.profiles import distance_to_source, ordering_profile  # noqa: E402
 from poh.stress import (  # noqa: E402
     DISCRETIONARY_LABS,
     ROUTINE_LABS,
@@ -56,24 +53,7 @@ from poh.stress import (  # noqa: E402
     removal_ratios,
     shift_events,
 )
-
-RUN_FILES = [
-    "checkpoint_last.pt",
-    "model_config.json",
-    "method_config.json",
-    "train_config.json",
-    "input_embeddings_sha256.txt",
-]
-
-
-def link_or_copy(src: Path, dst: Path) -> None:
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    if dst.exists():
-        return
-    try:
-        os.link(src, dst)
-    except OSError:
-        shutil.copy2(src, dst)
+from poh.worst import mix_profiles, search_worst  # noqa: E402
 
 
 def make_scenario_dataset(
@@ -106,72 +86,6 @@ def make_scenario_dataset(
         )
 
 
-def encode(scn: Path, dataset: Path, model_run: Path, deepehr: Path, device: str, stats: Path) -> pd.DataFrame:
-    """Convert a scenario with the frozen normalisation and export TEST embeddings."""
-    model_dir = deepehr / "DeepEHR"
-    emb = deepehr / "HarmoICU" / "dataset" / "type_embeddings"
-    inp, run = scn / "deepehr_input", scn / "run"
-    shutil.rmtree(inp, ignore_errors=True)
-    py = sys.executable
-    subprocess.run(
-        [
-            py,
-            "build_DeepEHR_dataset.py",
-            "--source",
-            str(dataset),
-            "--out",
-            str(inp),
-            "--stats",
-            str(stats),
-            "--embedding-index",
-            str(emb / "type_embedding_index.csv"),
-            "--embedding-matrix",
-            str(emb / "type_embeddings.npy"),
-        ],
-        cwd=model_dir,
-        check=True,
-        stdout=subprocess.DEVNULL,
-    )
-    for f in RUN_FILES:
-        if (model_run / f).exists():
-            link_or_copy(model_run / f, run / f)
-    epochs = json.loads((model_run / "train_config.json").read_text()).get("epochs", 100)
-    shutil.rmtree(run / "embeddings", ignore_errors=True)
-    subprocess.run(
-        [
-            py,
-            "train.py",
-            "--dataset-dir",
-            str(inp),
-            "--output-dir",
-            str(run),
-            "--epochs",
-            str(epochs),
-            "--device",
-            device,
-            "--export-only",
-            "--export-format",
-            "npy",
-            "--export-splits",
-            "test",
-            "--export-batch-size",
-            "16",
-            "--num-workers",
-            "0",
-        ],
-        cwd=model_dir,
-        check=True,
-        stdout=subprocess.DEVNULL,
-    )
-    return load_embeddings(run / "embeddings", "test")
-
-
-def load_embeddings(folder: Path, split: str) -> pd.DataFrame:
-    x = np.load(folder / f"{split}_embeddings.npy")
-    idx = pd.read_parquet(folder / f"{split}_index.parquet")
-    return pd.DataFrame(x, index=idx["sample_id"].astype(int).to_numpy())
-
-
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--mimic-run", required=True)
@@ -190,6 +104,14 @@ def main() -> None:
         help="removal: thin only (confirmatory); full: also densify (exploratory)",
     )
     ap.add_argument("--no-groups", action="store_true", help="skip the H2b discretionary/routine scenarios")
+    ap.add_argument(
+        "--worst-shift",
+        type=int,
+        default=0,
+        metavar="N",
+        help="exploratory: search the hospitals' convex hull for the worst removal-only mixture, N evaluations "
+        "(analysis plan: 60); 0 = off",
+    )
     ap.add_argument("--deepehr", type=Path, default=project_root() / "third_party" / "DeepEHR")
     ap.add_argument("--out", type=Path)
     args = ap.parse_args()
@@ -210,8 +132,7 @@ def main() -> None:
     hosp = ordering_profile(e_labs, e_stays, names, min_stays=args.min_stays)
     counts = e_stays["site"].value_counts()
     chosen = [s for s in counts.index if s in hosp.index][: args.n_hospitals]
-    both = pd.concat([src.to_frame("MIMIC-IV").T, hosp.loc[chosen]])
-    dist = profile_distance(both[[c for c in names if src.get(c, 0) > 0]])["MIMIC-IV"]
+    dist = distance_to_source(src, hosp.loc[chosen])
     print(f"[stress] {len(chosen)} eICU hospitals with >= {args.min_stays} stays; {len(names)} lab types")
 
     types = pd.read_csv(dataset / "INPUT" / "event_types.csv", encoding="utf-8-sig")
@@ -219,19 +140,17 @@ def main() -> None:
     m_count = m_labs["lab"].value_counts()
 
     # 2. Mortality head on the original embeddings.
-    labels = pd.read_csv(dataset / "LABEL" / "mortality.csv", encoding="utf-8-sig").set_index("SAMPLE_ID")["LABEL"]
+    labels = mortality_labels(dataset)
     base_emb = model_run / "embeddings"
     tr, te = load_embeddings(base_emb, "train"), load_embeddings(base_emb, "test")
-    tr_ids = [i for i in tr.index if i in labels.index]
     te_ids = [i for i in te.index if i in labels.index]
-    scaler = StandardScaler().fit(tr.loc[tr_ids])
-    head = LogisticRegression(max_iter=2000, C=0.1).fit(scaler.transform(tr.loc[tr_ids]), labels.loc[tr_ids])
+    head = MortalityHead.fit(tr, labels)
     reg = pd.read_csv(dataset / "train_test.csv", encoding="utf-8-sig")
     test_ids = set(reg.loc[reg["PARTITION"].str.lower() == "test", "SAMPLE_ID"].astype(int)) & set(te_ids)
 
     def score(emb: pd.DataFrame) -> pd.Series:
         ids = [i for i in te_ids if i in emb.index]
-        return pd.Series(head.predict_proba(scaler.transform(emb.loc[ids]))[:, 1], index=ids)
+        return head.score(emb.loc[ids])
 
     # 3. Scenarios (analysis plan, amendment 1).
     make_ratios = removal_ratios if args.replay == "removal" else rate_ratios
@@ -305,6 +224,38 @@ def main() -> None:
         ps = [run(f"{kind}_{site}", ratio, args.seed + k) for k in range(args.seeds)]
         rows.append(summarise(kind, site, dist[site], ps))
         print(f"[stress] {rows[-1]}")
+        pd.DataFrame(rows).to_csv(out / "stress_summary.csv", index=False)
+
+    # 5. Exploratory: worst realistic shift (analysis plan section 6). Each search step is one seed;
+    # the single hospitals, already replayed with all seeds, enter the search as known points.
+    if args.worst_shift:
+        H = hosp.loc[chosen]
+        done = pd.DataFrame(rows).set_index("scenario")
+        known = [
+            (np.eye(len(chosen))[i], done.loc[f"hospital_{site}", "mean_abs_delta_logit"])
+            for i, site in enumerate(chosen)
+        ]
+
+        def mixture_ratios(w) -> dict[int, float]:
+            return as_ids(removal_ratios(mix_profiles(w, H), src))
+
+        def objective(w) -> float:
+            tag = hashlib.md5(np.round(w, 6).tobytes()).hexdigest()[:10]
+            p = run(f"worstsearch_{tag}", mixture_ratios(w), args.seed)
+            common = p0.index.intersection(p.index)
+            return float(np.abs(delta_logit(p.loc[common].to_numpy(), p0.loc[common].to_numpy())).mean())
+
+        w, _, hist = search_worst(objective, len(chosen), n_eval=args.worst_shift, known=known, seed=args.seed)
+        hist.columns = [*(f"w_{s}" for s in chosen), "mean_abs_delta_logit_one_seed"]
+        hist.to_csv(out / "worst_shift_search.csv", index=False)
+        worst = mix_profiles(w, H)
+        d = float(distance_to_source(src, worst.to_frame("worst").T).iloc[0])
+        r = removal_ratios(worst, src)
+        for kind, ratio in (("worst", as_ids(r)), ("worstctrl", as_ids(matched_uniform_ratios(r, m_count)))):
+            tag = hashlib.md5(np.round(w, 6).tobytes()).hexdigest()[:10]  # a new search never reuses old scores
+            ps = [run(f"{kind}_{tag}", ratio, args.seed + k) for k in range(args.seeds)]
+            rows.append(summarise(kind, "mix", d, ps))
+            print(f"[stress] {rows[-1]}")
         pd.DataFrame(rows).to_csv(out / "stress_summary.csv", index=False)
     print(f"[stress] wrote {out / 'stress_summary.csv'}")
 
