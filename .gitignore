@@ -27,3 +27,5 @@ notes/
 # Downloaded archives may contain patient data
 *.zip
 *.csv.gz
+# Patient data must never be inside the repo
+EHR-data/

@@ -38,11 +38,11 @@ Then (stop any PhysioNet download of the same dataset first):
 
 ```
 python scripts\download_bigquery.py mimic4 --project YOUR_PROJECT_ID --list
-python scripts\download_bigquery.py mimic4 --project YOUR_PROJECT_ID
+python scripts\download_bigquery.py mimic4 --project YOUR_PROJECT_ID --replace-existing
 python scripts\download_bigquery.py eicu --project YOUR_PROJECT_ID --only nurseCharting vitalPeriodic apachePatientResult
 ```
 
-The first run opens your browser once to sign in to Google. `--list` shows the tables and sizes without downloading. Each table is written to a temporary file and kept only if its row count matches BigQuery's; finished tables are recorded in `_bigquery_manifest.json` and skipped on rerun. Files that already exist from a PhysioNet download are kept unless you name them with `--only` or pass `--overwrite`. The tables are read without running queries, so the sandbox's monthly query allowance is not used.
+The first run opens your browser once to sign in to Google. `--list` shows the tables and sizes without downloading. Each table is written to a temporary file and kept only if its row count matches BigQuery's; finished tables are recorded in `_bigquery_manifest.json` and skipped on rerun. Files that already exist from a PhysioNet download are kept unless you name them with `--only`, or pass `--replace-existing` (replaces files this script did not write, such as half-finished PhysioNet downloads, and keeps its own finished ones). `--overwrite` replaces everything. The tables are read without running queries, so the sandbox's monthly query allowance is not used.
 
 ## Alternative: AWS
 

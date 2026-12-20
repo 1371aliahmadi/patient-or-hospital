@@ -17,7 +17,7 @@ One-time setup (no credit card needed; the BigQuery sandbox is free):
   4. pip install -e ".[bigquery]"
 
 Then:
-    python scripts/download_bigquery.py mimic4 --project poh-sandbox-123456
+    python scripts/download_bigquery.py mimic4 --project poh-sandbox-123456 --replace-existing
     python scripts/download_bigquery.py eicu --project poh-sandbox-123456 --only nurseCharting vitalPeriodic
 
 The first run opens your browser once to sign in to Google. Tables are read with
@@ -29,7 +29,9 @@ Safety:
   count matches BigQuery's, so a half-written file never looks complete;
 * finished tables are recorded in _bigquery_manifest.json and skipped on rerun;
 * a file that already exists (e.g. from a normal PhysioNet download) is kept
-  unless you name it with --only or pass --overwrite.
+  unless you name it with --only or pass --replace-existing (replaces files this
+  script did not write, keeps its own finished ones; use it when an earlier
+  PhysioNet download may have left half-finished files) or --overwrite.
 Stop the PhysioNet download of the same dataset before running this.
 """
 
@@ -175,7 +177,12 @@ def main() -> None:
     ap.add_argument("dataset", choices=list(SOURCES))
     ap.add_argument("--project", required=True, help="your own Google Cloud project ID (the BigQuery sandbox)")
     ap.add_argument("--only", nargs="+", help="only these tables, e.g. nurseCharting vitalPeriodic (case-insensitive)")
-    ap.add_argument("--overwrite", action="store_true", help="replace files that already exist")
+    ap.add_argument("--overwrite", action="store_true", help="replace every file, even ones this script finished")
+    ap.add_argument(
+        "--replace-existing",
+        action="store_true",
+        help="replace files this script did not write (e.g. half-finished PhysioNet downloads); keep finished ones",
+    )
     ap.add_argument("--list", action="store_true", help="only list the tables and their sizes")
     args = ap.parse_args()
 
@@ -192,9 +199,29 @@ def main() -> None:
     bqs = None if args.list else storage_client(creds)
     print(f"[bigquery] {args.dataset} -> {root}")
 
+    from google.api_core.exceptions import BadRequest, Forbidden, NotFound
+
+    def tables_of(bq_dataset: str):
+        try:
+            return list(client.list_tables(f"{BQ_PROJECT}.{bq_dataset}"))
+        except (Forbidden, NotFound) as e:
+            raise SystemExit(
+                f"[bigquery] No access to {BQ_PROJECT}.{bq_dataset}.\n"
+                "  1. PhysioNet -> Settings -> Emails: add and verify the Google account you signed in with.\n"
+                "  2. On the dataset's PhysioNet page, under Files: 'Request access using Google BigQuery'.\n"
+                "  3. Wait a few minutes, then try again. To sign in with another Google account, delete\n"
+                "     the saved login in %APPDATA%\\pydata (Windows) or ~/.config/pydata.\n"
+                f"  ({type(e).__name__}: {e.message if hasattr(e, 'message') else e})"
+            ) from None
+        except BadRequest as e:
+            raise SystemExit(
+                f"[bigquery] Google rejected the project '{args.project}'. Use your own project ID from "
+                f"https://console.cloud.google.com/bigquery (top of the page).  ({e})"
+            ) from None
+
     failed = []
     for bq_dataset, sub in SOURCES[args.dataset]:
-        for item in client.list_tables(f"{BQ_PROJECT}.{bq_dataset}"):
+        for item in tables_of(bq_dataset):
             table = item.table_id
             if not wanted(table, args.only):
                 continue
@@ -209,8 +236,8 @@ def main() -> None:
             if rel in manifest and dest.exists() and not args.overwrite:
                 print(f"  {rel}: done earlier, skipping")
                 continue
-            if dest.exists() and not (args.overwrite or named):
-                print(f"  {rel}: already on disk (not from BigQuery), keeping it; use --only {table} to replace")
+            if dest.exists() and not (args.overwrite or named or args.replace_existing):
+                print(f"  {rel}: already on disk (not from BigQuery), keeping it; use --replace-existing to replace")
                 continue
             print(f"  {rel}: downloading", flush=True)
             try:
