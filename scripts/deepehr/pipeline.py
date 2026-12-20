@@ -64,6 +64,7 @@ def main() -> None:
     ap.add_argument("--run-epochs", type=int, default=1, help="epochs to run in this call; rerun to continue")
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--pilot", action="store_true", help="tiny pretraining run to test the setup")
+    ap.add_argument("--force", action="store_true", help="stage1: replace an existing Stage1 build")
     args = ap.parse_args()
 
     paths = get_paths()
@@ -101,6 +102,7 @@ def main() -> None:
                         "--output-dir",
                         str(w / "Stage1data" / db),
                         "--no-progress",
+                        *(["--force"] if args.force else []),
                     ],
                     harmo,
                 )
