@@ -89,3 +89,38 @@ def test_hospital_covariates(tmp_path):
     assert c.loc[10, "median_age"] == 70 and c.loc[20, "median_age"] == 50
     assert c.loc[10, "beds"] == 4 and np.isnan(c.loc[20, "beds"])
     assert c.loc[10, "teaching"] == 1.0 and c.loc[20, "teaching"] == 0.0
+
+
+def test_deepehr_lab_map_and_eicu_orders(tmp_path):
+    from poh.eicu import deepehr_lab_map
+    from poh.harmo import load_eicu_orders
+
+    mapping = tmp_path / "Mapping_observation.csv"
+    mapping.write_text(
+        "UMLS_Name,eICU_IDs\n"
+        "Bilirubin,lab:direct bilirubin|lab:total bilirubin\n"
+        "Arterial Partial Pressure of Oxygen,lab:paO2\n"
+        "Heart Rate,vitalPeriodic:heartrate\n"
+    )
+    m = deepehr_lab_map(mapping, ("Bilirubin", "Arterial Partial Pressure of Oxygen"))
+    assert m == {
+        "direct bilirubin": "Bilirubin",
+        "total bilirubin": "Bilirubin",
+        "paO2": "Arterial Partial Pressure of Oxygen",
+    }
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    _gz(
+        raw / "lab.csv.gz",
+        "patientunitstayid,labname,labresultoffset\n"
+        "7,paO2,60\n7,total bilirubin,120\n7,direct bilirubin,120\n7,sodium,30\n",
+    )
+    st = tmp_path / "eICU"
+    (st / "Audit").mkdir(parents=True)
+    pd.DataFrame({"STAY": ["eICU_7"], "HOSPITAL_ID": [5], "LOS_HOURS": [40.0], "IN_HOSPITAL_MORTALITY": [0]}).to_csv(
+        st / "Audit" / "cohort_metadata_NOT_INPUT.csv", index=False
+    )
+    stays, labs = load_eicu_orders(st, raw, mapping, labs=("Bilirubin", "Arterial Partial Pressure of Oxygen"))
+    assert stays["site"].tolist() == [5]
+    assert sorted(labs["lab"]) == ["Arterial Partial Pressure of Oxygen", "Bilirubin"]  # same-time bilirubins once
+    assert set(labs["stay_id"]) == {"eICU_7"}

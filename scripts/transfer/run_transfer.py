@@ -35,7 +35,7 @@ from poh.config import get_paths, project_root  # noqa: E402
 from poh.deepehr_fixes import apply_all as apply_deepehr_fixes  # noqa: E402
 from poh.deepehr_run import MortalityHead, encode, load_embeddings, mortality_labels  # noqa: E402
 from poh.eicu import hospital_covariates  # noqa: E402
-from poh.harmo import load_stage1  # noqa: E402
+from poh.harmo import load_eicu_orders, load_stage1  # noqa: E402
 from poh.hypotheses import h4_meta_regression, h5_budget_breaches  # noqa: E402
 from poh.profiles import distance_to_source, ordering_profile  # noqa: E402
 from poh.transfer import alarm_table, eligible_sites, home_threshold, hospital_metrics  # noqa: E402
@@ -101,7 +101,11 @@ def main() -> None:
     # 3. Per-hospital metrics, ordering distance and case-mix covariates.
     metrics = hospital_metrics(stays, n_boot=args.n_boot, seed=args.seed)
     m_stays, m_labs = load_stage1(mrun / "Stage1data" / "MIMIC4", site_name="MIMIC-IV")
-    e_stays, e_labs = load_stage1(erun / "Stage1data" / "eICU")
+    e_stays, e_labs = load_eicu_orders(
+        erun / "Stage1data" / "eICU",
+        paths.dataset("eicu"),
+        args.deepehr / "HarmoICU" / "mapping" / "Mapping_observation.csv",
+    )
     names = sorted(set(m_labs["lab"]) | set(e_labs["lab"]))
     src = ordering_profile(m_labs, m_stays, names, min_stays=1).iloc[0]
     hosp = ordering_profile(e_labs, e_stays, names, min_stays=1)

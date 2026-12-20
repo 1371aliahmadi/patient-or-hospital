@@ -131,3 +131,21 @@ def hospital_covariates(root: str | Path, stay_ids) -> pd.DataFrame:
     out["teaching"] = h["teachingstatus"].map({True: 1.0, False: 0.0, "t": 1.0, "f": 0.0}).reindex(out.index)
     out.index.name = "site"
     return out
+
+
+def deepehr_lab_map(mapping_csv: str | Path, labs) -> dict[str, str]:
+    """eICU lab names -> DeepEHR event names, read from HarmoICU's Mapping_observation.csv.
+
+    Uses the same mapping DeepEHR's own eICU build uses ('lab:<labname>' entries),
+    so ordering profiles count the same tests that reach the model.
+    """
+    m = pd.read_csv(mapping_csv, encoding="utf-8-sig", dtype=str).fillna("")
+    out: dict[str, str] = {}
+    for name, ids in zip(m["UMLS_Name"], m["eICU_IDs"], strict=True):
+        if name not in labs:
+            continue
+        for item in ids.split("|"):
+            item = item.strip()
+            if item.startswith("lab:"):
+                out[item[len("lab:") :]] = name
+    return out

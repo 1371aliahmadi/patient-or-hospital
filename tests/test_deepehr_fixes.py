@@ -33,3 +33,23 @@ def test_unexpected_code_is_not_touched(tmp_path):
     with pytest.raises(RuntimeError):
         fix_embedding_export(tmp_path)
     assert f.read_text() == "print('other version')\n"
+
+
+def test_pao2_unit_fix_on_the_real_mapping(tmp_path):
+    import importlib.util
+    import shutil
+    from pathlib import Path
+
+    from poh.deepehr_fixes import fix_pao2_unit
+
+    src = Path(__file__).resolve().parents[1] / "third_party" / "DeepEHR" / "HarmoICU" / "mapping"
+    dst = tmp_path / "HarmoICU" / "mapping"
+    dst.mkdir(parents=True)
+    shutil.copy(src / "unified_feature_config.py", dst / "unified_feature_config.py")
+    fix_pao2_unit(tmp_path)  # changes the copy, or finds it already fixed
+    assert fix_pao2_unit(tmp_path) is False
+    spec = importlib.util.spec_from_file_location("cfg", dst / "unified_feature_config.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    found = [v for v in vars(mod).values() if isinstance(v, dict) and "Arterial Partial Pressure of Oxygen" in v]
+    assert found and found[0]["Arterial Partial Pressure of Oxygen"]["unit_conversions"] == {"mmHg": 1.0, "mm Hg": 1.0}
