@@ -37,6 +37,7 @@ ROUTINE_LABS = (
     "Hemoglobin",
     "Magnesium",
 )
+PLAN_LABS = DISCRETIONARY_LABS + ROUTINE_LABS  # the labs the replay may change (analysis plan, section 2)
 
 
 def rate_ratios(target: pd.Series, source: pd.Series, floor: float = 0.01, cap: float = 10.0) -> pd.Series:
@@ -87,6 +88,40 @@ def delta_logit(p, p0, eps: float = 1e-6):
     return np.log(p / (1 - p)) - np.log(p0 / (1 - p0))
 
 
+def result_groups(events: pd.DataFrame, tolerance_hours: float = 1.0, decimals: int = 2) -> pd.Series:
+    """Group id per row: a lab result and its copy share a group.
+
+    DeepEHR's input has no source table, but MIMIC-IV carries nearly every lab
+    result twice (labevents and a chartevents copy, same value, nearly the same
+    time). Thinning must remove a result with its copy, or the copy survives.
+    Rows of one stay and event type with the same value, each within
+    `tolerance_hours` of the previous one, form a chain; a chain is cut into
+    consecutive pairs, so no group holds more than two rows. Two separate
+    results with the same value within the tolerance may be paired; each group
+    is still kept with probability r, so the expected share kept is unchanged.
+    """
+    v = events["VALUE"].astype(float).round(decimals)
+    order = np.lexsort(
+        (events["HOURS"].to_numpy(float), v.to_numpy(), events["EVENT_ID"].to_numpy(), events["SAMPLE_ID"].to_numpy())
+    )
+    s = events.iloc[order]
+    sv = v.iloc[order].to_numpy()
+    same_key = (
+        (s["SAMPLE_ID"].to_numpy()[1:] == s["SAMPLE_ID"].to_numpy()[:-1])
+        & (s["EVENT_ID"].to_numpy()[1:] == s["EVENT_ID"].to_numpy()[:-1])
+        & (sv[1:] == sv[:-1])
+        & (np.diff(s["HOURS"].to_numpy(float)) <= tolerance_hours)
+    )
+    chain = np.concatenate([[0], np.cumsum(~same_key)])
+    starts = np.flatnonzero(np.concatenate([[True], ~same_key]))
+    pos_in_chain = np.arange(len(chain)) - starts[chain]
+    pair = np.concatenate([[True], (pos_in_chain[1:] % 2 == 0)])  # True where a new pair starts
+    gid_sorted = np.cumsum(pair) - 1
+    gid = np.empty(len(events), dtype=np.int64)
+    gid[order] = gid_sorted
+    return pd.Series(gid, index=events.index)
+
+
 def shift_events(
     events: pd.DataFrame,
     ratio_by_event: dict[int, float],
@@ -97,20 +132,28 @@ def shift_events(
 
     events: SAMPLE_ID, HOURS, EVENT_ID, VALUE (HarmoICU/DeepEHR layout).
     ratio_by_event: EVENT_ID -> ratio. Event types not listed are left alone.
-    Returns a new table sorted by SAMPLE_ID, HOURS, EVENT_ID.
+    Thinning keeps each lab result with probability min(ratio, 1), together with
+    its copies (`result_groups`). Returns a new table sorted by SAMPLE_ID, HOURS, EVENT_ID.
     """
     ev = events.reset_index(drop=True)
     eid = ev["EVENT_ID"].astype(int)
     ratio = eid.map(ratio_by_event)
     touched = ratio.notna()
 
-    # Thinning: keep with probability min(ratio, 1).
-    keep = ~touched | (rng.random(len(ev)) < ratio.clip(upper=1.0).fillna(1.0))
+    # Thinning: one draw per result, shared by its copies.
+    keep = pd.Series(True, index=ev.index)
+    if touched.any():
+        t = ev[touched]
+        gid = result_groups(t)
+        u = rng.random(int(gid.max()) + 1)[gid.to_numpy()]
+        keep[touched] = u < ratio[touched].clip(upper=1.0).to_numpy()
     out = [ev[keep]]
 
-    # Densifying: add Poisson((ratio - 1) * n) interpolated measurements per stay and lab.
+    # Densifying (exploratory): add Poisson((ratio - 1) * n) interpolated results per stay and lab,
+    # n counting each result once.
     dense = ev[touched & (ratio > 1)]
     if len(dense):
+        dense = dense.loc[~result_groups(dense).duplicated()]
         span_end = ev.groupby("SAMPLE_ID")["HOURS"].max().clip(upper=window_hours)
         extra = []
         for (sid, e), g in dense.groupby(["SAMPLE_ID", "EVENT_ID"], sort=False):

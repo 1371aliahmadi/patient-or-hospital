@@ -16,12 +16,19 @@ from pathlib import Path
 
 import pandas as pd
 
-# Source tables whose events are ordered lab tests (not monitor or nurse charting).
-LAB_TABLES = {"lab", "LABEVENTS"}
+from poh.labsources import distinct_results  # noqa: E402
+from poh.stress import PLAN_LABS  # noqa: E402
 
 
-def load_stage1(stage1_db_dir: str | Path, site_name: str | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Stays and lab events from one database's HarmoICU Stage1 folder."""
+def load_stage1(
+    stage1_db_dir: str | Path, site_name: str | None = None, labs: tuple[str, ...] = PLAN_LABS
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Stays and lab results from one database's HarmoICU Stage1 folder.
+
+    Only the analysis plan's labs are read, from every source table, and each
+    result is counted once: MIMIC-IV copies nearly every lab result into
+    chartevents, and paO2 and troponin T exist only there (data check, 20 Dec 2026).
+    """
     d = Path(stage1_db_dir)
     meta = pd.read_csv(d / "Audit" / "cohort_metadata_NOT_INPUT.csv", low_memory=False)
     died = meta.get("IN_HOSPITAL_MORTALITY", meta.get("IN_ICU_MORTALITY"))
@@ -34,12 +41,21 @@ def load_stage1(stage1_db_dir: str | Path, site_name: str | None = None) -> tupl
             "died": pd.to_numeric(died, errors="coerce"),
         }
     )
-    obs = pd.read_parquet(d / "Input" / "observations.parquet", columns=["STAY", "HOURS", "NAME", "SOURCE_TABLE"])
-    obs = obs[obs["SOURCE_TABLE"].isin(LAB_TABLES)]
-    labs = pd.DataFrame(
-        {"stay_id": obs["STAY"].astype(str), "lab": obs["NAME"], "t_hours": obs["HOURS"].astype(float)}
-    ).drop_duplicates()
-    return stays, labs.reset_index(drop=True)
+    obs = pd.read_parquet(
+        d / "Input" / "observations.parquet",
+        columns=["STAY", "HOURS", "NAME", "VALUE", "SOURCE_TABLE"],
+        filters=[("NAME", "in", list(labs))],
+    )
+    ev = pd.DataFrame(
+        {
+            "stay_id": obs["STAY"].astype(str),
+            "lab": obs["NAME"],
+            "t_hours": obs["HOURS"].astype(float),
+            "value": pd.to_numeric(obs["VALUE"], errors="coerce"),
+            "source": obs["SOURCE_TABLE"].astype(str).str.upper(),
+        }
+    )
+    return stays, distinct_results(ev)[["stay_id", "lab", "t_hours"]]
 
 
 def lab_event_ids(event_types: pd.DataFrame, lab_names: set[str]) -> dict[int, str]:

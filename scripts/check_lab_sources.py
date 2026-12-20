@@ -23,9 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from poh.config import get_paths, project_root  # noqa: E402
 from poh.labsources import lab_sources  # noqa: E402
-from poh.stress import DISCRETIONARY_LABS, ROUTINE_LABS  # noqa: E402
-
-PLAN_LABS = tuple(DISCRETIONARY_LABS) + tuple(ROUTINE_LABS)
+from poh.stress import PLAN_LABS  # noqa: E402
 
 
 def load(stage1_db_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
