@@ -1,4 +1,5 @@
 lab,events_lab_table,events_other_tables,other_copy_share,per_day_lab_table_only,per_day_all_rows,per_day_distinct,top_source_ids
+Arterial Partial Pressure of Oxygen,178293,0,,0.653,0.653,0.648,paO2 LAB 178293
 Bilirubin,140888,0,,0.516,0.516,0.439,total bilirubin LAB 119981; direct bilirubin LAB 20907
 Creatinine,372864,0,,1.366,1.366,1.36,creatinine LAB 372864
 Glucose,388759,0,,1.424,1.424,1.416,glucose LAB 388759
