@@ -12,7 +12,7 @@ Hospitals differ in which lab tests they order, how often, and at what time of d
 
 This project measures that for DeepEHR, an open ICU foundation model. We pretrain it on MIMIC-IV (one hospital), replay MIMIC-IV stays under the ordering habits of 200 eICU hospitals while keeping every recorded value unchanged, and test whether a hospital's habits predict where the model fails and where its alarm thresholds stop working.
 
-Hypotheses, metrics and tests were fixed before any model result in [docs/analysis_plan.md](docs/analysis_plan.md). Every later change is dated in [docs/deviations.md](docs/deviations.md).
+Hypotheses, metrics and tests were fixed before any model result in [docs/analysis_plan.md](docs/analysis_plan.md), registered on OSF: [osf.io/yuwbx](https://osf.io/yuwbx). Every later change is dated in [docs/deviations.md](docs/deviations.md).
 
 ## Findings so far
 
