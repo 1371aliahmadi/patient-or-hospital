@@ -1,0 +1,5 @@
+analysis,x,y,spearman_rho,p_two_sided,n_hospitals
+exploratory,ordering distance,profile |dlogit|,0.884,2.3175269783488693e-07,20
+exploratory,ordering distance,control |dlogit|,0.949,1.8821698161170059e-10,20
+exploratory,ordering distance,profile - control,-0.648,0.001998713559112808,20
+exploratory,ordering distance,profile / control,-0.374,0.10384052952246073,20
