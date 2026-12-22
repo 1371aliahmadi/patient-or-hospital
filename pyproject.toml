@@ -23,6 +23,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6", "pre-commit>=3.7", "jupyter"]
+baselines = ["lightgbm>=4.3"]
 bigquery = ["google-cloud-bigquery>=3.20", "google-cloud-bigquery-storage>=2.24", "pydata-google-auth>=1.8"]
 
 [tool.setuptools.packages.find]

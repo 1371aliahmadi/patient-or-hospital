@@ -10,6 +10,8 @@ import numpy as np
 import pandas as pd
 from scipy.stats import rankdata
 
+from poh.deepehr_run import mortality_labels
+
 
 def auroc(y: np.ndarray, p: np.ndarray) -> float:
     """Area under the ROC curve (Mann-Whitney form, ties counted half). NaN if one class is missing."""
@@ -90,3 +92,14 @@ def alarm_table(stays: pd.DataFrame, threshold: float, budget: float = 0.10) -> 
             }
         )
     return pd.DataFrame(rows).set_index("site")
+
+
+def stays_with_scores(dataset, stage1_db, p: pd.Series) -> pd.DataFrame:
+    """One row per scored, labelled stay: SAMPLE_ID -> source stay -> hospital, outcome, risk."""
+    reg = pd.read_csv(dataset / "train_test.csv", encoding="utf-8-sig")
+    meta = pd.read_csv(stage1_db / "Audit" / "cohort_metadata_NOT_INPUT.csv", low_memory=False)
+    meta = meta[["STAY", "HOSPITAL_ID", "ICUSTAY_ID"]].rename(columns={"STAY": "SOURCE_STAY"})
+    y = mortality_labels(dataset).rename("y")
+    t = reg[["SAMPLE_ID", "SOURCE_STAY"]].merge(meta, on="SOURCE_STAY", how="inner", validate="one_to_one")
+    t = t.join(y, on="SAMPLE_ID", how="inner").join(p.rename("p"), on="SAMPLE_ID", how="inner")
+    return t.rename(columns={"HOSPITAL_ID": "site"})

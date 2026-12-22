@@ -38,20 +38,9 @@ from poh.eicu import hospital_covariates  # noqa: E402
 from poh.harmo import load_eicu_orders, load_stage1  # noqa: E402
 from poh.hypotheses import h4_meta_regression, h5_budget_breaches  # noqa: E402
 from poh.profiles import distance_to_source, ordering_profile  # noqa: E402
-from poh.transfer import alarm_table, eligible_sites, home_threshold, hospital_metrics  # noqa: E402
+from poh.transfer import alarm_table, eligible_sites, home_threshold, hospital_metrics, stays_with_scores  # noqa: E402
 
 COVARIATES = ("apache_pred_mortality", "median_age", "beds", "teaching")
-
-
-def stays_with_scores(dataset: Path, stage1_db: Path, p: pd.Series) -> pd.DataFrame:
-    """One row per scored, labelled stay: SAMPLE_ID -> source stay -> hospital, outcome, risk."""
-    reg = pd.read_csv(dataset / "train_test.csv", encoding="utf-8-sig")
-    meta = pd.read_csv(stage1_db / "Audit" / "cohort_metadata_NOT_INPUT.csv", low_memory=False)
-    meta = meta[["STAY", "HOSPITAL_ID", "ICUSTAY_ID"]].rename(columns={"STAY": "SOURCE_STAY"})
-    y = mortality_labels(dataset).rename("y")
-    t = reg[["SAMPLE_ID", "SOURCE_STAY"]].merge(meta, on="SOURCE_STAY", how="inner", validate="one_to_one")
-    t = t.join(y, on="SAMPLE_ID", how="inner").join(p.rename("p"), on="SAMPLE_ID", how="inner")
-    return t.rename(columns={"HOSPITAL_ID": "site"})
 
 
 def main() -> None:

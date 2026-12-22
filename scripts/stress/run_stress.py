@@ -33,20 +33,19 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import roc_auc_score
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from poh.config import get_paths, project_root  # noqa: E402
 from poh.deepehr_fixes import apply_all as apply_deepehr_fixes  # noqa: E402
 from poh.deepehr_run import MortalityHead, encode, load_embeddings, make_scenario_dataset, mortality_labels  # noqa: E402
-from poh.harmo import lab_event_ids, load_eicu_orders, load_stage1  # noqa: E402
-from poh.profiles import distance_to_source, ordering_profile  # noqa: E402
+from poh.profiles import distance_to_source  # noqa: E402
+from poh.scenarios import build_scenarios  # noqa: E402
+from poh.scenarios import summarise as summarise_scenario  # noqa: E402
 from poh.stress import (  # noqa: E402
     DISCRETIONARY_LABS,
     ROUTINE_LABS,
     delta_logit,
     matched_uniform_ratios,
-    rate_ratios,
     removal_ratios,
 )
 from poh.worst import mix_profiles, search_worst  # noqa: E402
@@ -90,24 +89,26 @@ def main() -> None:
     out = args.out or project_root() / "results" / "stress" / args.mimic_run
     out.mkdir(parents=True, exist_ok=True)
 
-    # 1. Ordering profiles in HarmoICU's shared vocabulary.
-    m_stays, m_labs = load_stage1(mrun / "Stage1data" / "MIMIC4", site_name="MIMIC-IV")
-    e_stays, e_labs = load_eicu_orders(
-        erun / "Stage1data" / "eICU",
+    # 1. Hospitals, ordering profiles and scenarios (shared with the baselines: poh.scenarios).
+    ss = build_scenarios(
+        mrun,
+        erun,
         paths.dataset("eicu"),
         args.deepehr / "HarmoICU" / "mapping" / "Mapping_observation.csv",
+        n_hospitals=args.n_hospitals,
+        min_stays=args.min_stays,
+        replay=args.replay,
+        groups=not args.no_groups,
     )
-    names = sorted(set(m_labs["lab"]) | set(e_labs["lab"]))
-    src = ordering_profile(m_labs, m_stays, names, min_stays=1).iloc[0]
-    hosp = ordering_profile(e_labs, e_stays, names, min_stays=args.min_stays)
-    counts = e_stays["site"].value_counts()
-    chosen = [s for s in counts.index if s in hosp.index][: args.n_hospitals]
-    dist = distance_to_source(src, hosp.loc[chosen])
+    chosen, dist, src, hosp, names, m_count = ss.chosen, ss.dist, ss.src, ss.hosp, ss.names, ss.m_count
+    scenarios = ss.scenarios
     print(f"[stress] {len(chosen)} eICU hospitals with >= {args.min_stays} stays; {len(names)} lab types")
+    missing = sorted(set(DISCRETIONARY_LABS + ROUTINE_LABS) - set(names))
+    if missing:
+        print(f"[stress] WARNING: plan labs absent from both databases' lab events: {missing}")
 
-    types = pd.read_csv(dataset / "INPUT" / "event_types.csv", encoding="utf-8-sig")
-    id_of = {v: k for k, v in lab_event_ids(types, set(names)).items()}
-    m_count = m_labs["lab"].value_counts()
+    def as_ids(r: pd.Series) -> dict[int, float]:
+        return {ss.id_of[n]: float(v) for n, v in r.items() if n in ss.id_of}
 
     # 2. Mortality head on the original embeddings.
     labels = mortality_labels(dataset)
@@ -122,27 +123,6 @@ def main() -> None:
         ids = [i for i in te_ids if i in emb.index]
         return head.score(emb.loc[ids])
 
-    # 3. Scenarios (analysis plan, amendment 1).
-    make_ratios = removal_ratios if args.replay == "removal" else rate_ratios
-    groups = {} if args.no_groups else {"disc": DISCRETIONARY_LABS, "rout": ROUTINE_LABS}
-    plan_labs = [n for n in (*DISCRETIONARY_LABS, *ROUTINE_LABS) if n in names]
-    missing = sorted(set(DISCRETIONARY_LABS + ROUTINE_LABS) - set(names))
-    if missing:
-        print(f"[stress] WARNING: plan labs absent from both databases' lab events: {missing}")
-
-    def as_ids(r: pd.Series) -> dict[int, float]:
-        return {id_of[n]: float(v) for n, v in r.items() if n in id_of}
-
-    scenarios = []  # (kind, site, ratio_by_event)
-    for site in chosen:
-        r = make_ratios(hosp.loc[site], src)
-        scenarios += [("hospital", site, as_ids(r)), ("control", site, as_ids(matched_uniform_ratios(r, m_count)))]
-        for g, labs in groups.items():
-            rg = r.reindex([n for n in labs if n in r.index])
-            if rg.empty:
-                continue
-            ctrl = matched_uniform_ratios(rg, m_count, labs=[n for n in plan_labs if n in r.index])
-            scenarios += [(g, site, as_ids(rg)), (f"{g}ctrl", site, as_ids(ctrl))]
     print(
         f"[stress] {len(scenarios)} scenarios x {args.seeds} seeds + original = "
         f"{1 + len(scenarios) * args.seeds} encoder runs ({args.replay} replay)"
@@ -166,28 +146,7 @@ def main() -> None:
     threshold = float(np.quantile(p0, 1 - args.alarm_rate))
 
     def summarise(kind: str, site, d: float, ps: list[pd.Series]) -> dict:
-        common = p0.index
-        for p in ps:
-            common = common.intersection(p.index)
-        P = np.column_stack([p.loc[common].to_numpy() for p in ps])  # stays x seeds
-        base = p0.loc[common].to_numpy()[:, None]
-        dl, dr = delta_logit(P, base), P - base
-        y = labels.loc[common]
-        auc = float(np.mean([roc_auc_score(y, P[:, k]) for k in range(P.shape[1])])) if y.nunique() == 2 else np.nan
-        return {
-            "scenario": f"{kind}_{site}" if site != "" else kind,
-            "kind": kind,
-            "site": site,
-            "ordering_distance": d,
-            "seeds": P.shape[1],
-            "auroc": auc,
-            "mean_abs_delta_logit": float(np.abs(dl).mean(axis=1).mean()),
-            "mean_delta_logit": float(dl.mean()),
-            "mean_abs_delta_risk": float(np.abs(dr).mean(axis=1).mean()),
-            "mean_delta_risk": float(dr.mean()),
-            "alarm_rate": float((P >= threshold).mean()),
-            "n": len(common),
-        }
+        return summarise_scenario(kind, site, d, ps, p0, labels, threshold)
 
     rows = [summarise("original", "", np.nan, [p0])]
     for kind, site, ratio in scenarios:
