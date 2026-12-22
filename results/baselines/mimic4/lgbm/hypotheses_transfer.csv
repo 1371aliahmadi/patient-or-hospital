@@ -1,0 +1,3 @@
+hypothesis,estimate,estimate_meaning,std_error,p_value,supported,n_hospitals
+H4,-0.03629129019694394,change in AUROC per unit of ordering distance,0.02298954917534223,0.11743596710866484,False,111
+"H4 (unadjusted, descriptive)",-0.022018503458320553,change in AUROC per unit of ordering distance,0.01730605288300448,0.20557273811776833,False,130

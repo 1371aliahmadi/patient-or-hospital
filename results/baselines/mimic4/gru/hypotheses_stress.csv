@@ -1,0 +1,4 @@
+hypothesis,estimate,estimate_meaning,p_value,supported,verdict,n_hospitals
+H2,1.1406024404042505,"median ratio of mean_abs_delta_logit, profile / matched control",1.9073486328125e-06,False,small effect,20
+H2b,2.1268218840166613,median of r_D / r_R (each scenario over its matched control),9.5367431640625e-07,True,,20
+H3,0.9338345864661652,"Spearman rho, ordering distance vs mean_abs_delta_logit",9.063432711793553e-10,True,,20

@@ -1,0 +1,3 @@
+hypothesis,estimate,estimate_meaning,deepehr_median_ratio,baseline_median_ratio,deepehr_lower_in,p_value,n_hospitals
+H2 ratio: DeepEHR vs lgbm,-0.13381528578029872,median per-hospital difference of profile/control ratio (DeepEHR - baseline),0.8208713541495287,0.9415287015603848,19,3.814697265625e-06,20
+H2 ratio: DeepEHR vs gru,-0.32766378995634543,median per-hospital difference of profile/control ratio (DeepEHR - baseline),0.8208713541495287,1.140602440404251,20,1.9073486328125e-06,20
