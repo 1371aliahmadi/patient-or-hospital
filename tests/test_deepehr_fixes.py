@@ -43,6 +43,8 @@ def test_pao2_unit_fix_on_the_real_mapping(tmp_path):
     from poh.deepehr_fixes import fix_pao2_unit
 
     src = Path(__file__).resolve().parents[1] / "third_party" / "DeepEHR" / "HarmoICU" / "mapping"
+    if not (src / "unified_feature_config.py").exists():
+        pytest.skip("DeepEHR submodule not checked out (git submodule update --init)")
     dst = tmp_path / "HarmoICU" / "mapping"
     dst.mkdir(parents=True)
     shutil.copy(src / "unified_feature_config.py", dst / "unified_feature_config.py")

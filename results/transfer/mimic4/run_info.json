@@ -1,0 +1,10 @@
+{
+  "model": "pretrain",
+  "home_threshold": 0.44923580180428024,
+  "budget": 0.1,
+  "n_home_test_stays": 9143,
+  "n_eicu_stays": 76879,
+  "n_hospitals_h4": 130,
+  "n_hospitals_h4_complete_covariates": 111,
+  "n_hospitals_h5": 143
+}

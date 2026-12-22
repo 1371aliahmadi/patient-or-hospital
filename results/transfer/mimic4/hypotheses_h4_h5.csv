@@ -1,0 +1,4 @@
+hypothesis,estimate,estimate_meaning,std_error,p_value,supported,n_hospitals
+H4,-0.022203849490942677,change in AUROC per unit of ordering distance,0.024844506940685424,0.37351955915933865,False,111
+"H4 (unadjusted, descriptive)",-0.007666089827517238,change in AUROC per unit of ordering distance,0.018965792574636924,0.686735710832868,False,130
+H5,0.06993006993006994,share of hospitals flagging more than 12% of stays,,,False,143
