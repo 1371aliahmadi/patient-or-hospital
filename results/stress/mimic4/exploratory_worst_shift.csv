@@ -1,0 +1,4 @@
+scenario,mean_abs_delta_logit,profile_control_ratio,ordering_distance,auroc,alarm_rate,note
+original,0.0,,,0.8862270681076602,0.1000765613037296,"exploratory; GP search over geometric mixtures, 80 evaluations incl. 20 single hospitals; best weight 1.000 on site 122"
+worst single hospital (site 122) = worst mixture found,0.3957641275582781,0.9218099369111689,0.8906962712568488,0.8791740502312668,0.1316854424149622,"exploratory; GP search over geometric mixtures, 80 evaluations incl. 20 single hospitals; best weight 1.000 on site 122"
+its matched uniform control,0.429333761452407,,0.8906962712568488,0.87934430733194,0.1379197200043749,"exploratory; GP search over geometric mixtures, 80 evaluations incl. 20 single hospitals; best weight 1.000 on site 122"
