@@ -17,8 +17,12 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
+
+from poh.stress import shift_events
 
 RUN_FILES = [
     "checkpoint_last.pt",
@@ -142,3 +146,34 @@ class MortalityHead:
 
     def score(self, emb: pd.DataFrame) -> pd.Series:
         return pd.Series(self.model.predict_proba(self.scaler.transform(emb))[:, 1], index=emb.index)
+
+
+def make_scenario_dataset(
+    src: Path, dst: Path, test_ids: set[int], ratio_by_event: dict[int, float] | None, seed: int
+) -> None:
+    """Copy the packaged 48 h dataset, `test_ids` stays only, with events shifted by `ratio_by_event`
+    (EVENT_ID -> ratio; 0 removes every event of that type)."""
+    if dst.exists():
+        shutil.rmtree(dst)
+    (dst / "INPUT" / "events").mkdir(parents=True)
+    reg = pd.read_csv(src / "train_test.csv", encoding="utf-8-sig")
+    reg = reg[reg["SAMPLE_ID"].isin(test_ids)]
+    reg.to_csv(dst / "train_test.csv", index=False)
+    for name in ("event_types.csv", "manifest.json"):
+        shutil.copy2(src / "INPUT" / name, dst / "INPUT" / name)
+    static = pd.read_parquet(src / "INPUT" / "static.parquet")
+    static[static["SAMPLE_ID"].isin(test_ids)].to_parquet(dst / "INPUT" / "static.parquet", index=False)
+    rng = np.random.default_rng(seed)
+    for shard in sorted((src / "INPUT" / "events").glob("*.parquet")):
+        table = pq.read_table(shard)
+        ev = table.to_pandas()
+        ev = ev[ev["SAMPLE_ID"].isin(test_ids)]
+        if ev.empty:
+            continue
+        if ratio_by_event:
+            ev = shift_events(ev, ratio_by_event, rng)
+        pq.write_table(
+            pa.Table.from_pandas(ev, schema=table.schema, preserve_index=False),
+            dst / "INPUT" / "events" / shard.name,
+            compression="zstd",
+        )

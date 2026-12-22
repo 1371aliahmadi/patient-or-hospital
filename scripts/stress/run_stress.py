@@ -28,20 +28,17 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import shutil
 import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pyarrow as pa
-import pyarrow.parquet as pq
 from sklearn.metrics import roc_auc_score
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from poh.config import get_paths, project_root  # noqa: E402
 from poh.deepehr_fixes import apply_all as apply_deepehr_fixes  # noqa: E402
-from poh.deepehr_run import MortalityHead, encode, load_embeddings, mortality_labels  # noqa: E402
+from poh.deepehr_run import MortalityHead, encode, load_embeddings, make_scenario_dataset, mortality_labels  # noqa: E402
 from poh.harmo import lab_event_ids, load_eicu_orders, load_stage1  # noqa: E402
 from poh.profiles import distance_to_source, ordering_profile  # noqa: E402
 from poh.stress import (  # noqa: E402
@@ -51,39 +48,8 @@ from poh.stress import (  # noqa: E402
     matched_uniform_ratios,
     rate_ratios,
     removal_ratios,
-    shift_events,
 )
 from poh.worst import mix_profiles, search_worst  # noqa: E402
-
-
-def make_scenario_dataset(
-    src: Path, dst: Path, test_ids: set[int], ratio_by_event: dict[int, float] | None, seed: int
-) -> None:
-    """Copy the packaged 48 h dataset, TEST stays only, with lab events shifted."""
-    if dst.exists():
-        shutil.rmtree(dst)
-    (dst / "INPUT" / "events").mkdir(parents=True)
-    reg = pd.read_csv(src / "train_test.csv", encoding="utf-8-sig")
-    reg = reg[reg["SAMPLE_ID"].isin(test_ids)]
-    reg.to_csv(dst / "train_test.csv", index=False)
-    for name in ("event_types.csv", "manifest.json"):
-        shutil.copy2(src / "INPUT" / name, dst / "INPUT" / name)
-    static = pd.read_parquet(src / "INPUT" / "static.parquet")
-    static[static["SAMPLE_ID"].isin(test_ids)].to_parquet(dst / "INPUT" / "static.parquet", index=False)
-    rng = np.random.default_rng(seed)
-    for shard in sorted((src / "INPUT" / "events").glob("*.parquet")):
-        table = pq.read_table(shard)
-        ev = table.to_pandas()
-        ev = ev[ev["SAMPLE_ID"].isin(test_ids)]
-        if ev.empty:
-            continue
-        if ratio_by_event:
-            ev = shift_events(ev, ratio_by_event, rng)
-        pq.write_table(
-            pa.Table.from_pandas(ev, schema=table.schema, preserve_index=False),
-            dst / "INPUT" / "events" / shard.name,
-            compression="zstd",
-        )
 
 
 def main() -> None:

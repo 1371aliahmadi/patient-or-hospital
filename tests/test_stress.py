@@ -76,3 +76,33 @@ def test_delta_logit():
     assert delta_logit(0.5, 0.5) == pytest.approx(0.0)
     assert delta_logit(0.75, 0.5) == pytest.approx(np.log(3))
     assert np.isfinite(delta_logit(1.0, 0.0))
+
+
+def test_scenario_dataset_removes_whole_event_types(tmp_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from poh.deepehr_run import make_scenario_dataset
+
+    src = tmp_path / "src"
+    (src / "INPUT" / "events").mkdir(parents=True)
+    pd.DataFrame({"SAMPLE_ID": [1, 2, 3], "PARTITION": ["TEST", "TEST", "TRAIN"]}).to_csv(
+        src / "train_test.csv", index=False
+    )
+    pd.DataFrame({"EVENT_ID": [10, 20], "TYPE": ["OBS", "MED"]}).to_csv(src / "INPUT" / "event_types.csv", index=False)
+    (src / "INPUT" / "manifest.json").write_text("{}")
+    pd.DataFrame({"SAMPLE_ID": [1, 2, 3]}).to_parquet(src / "INPUT" / "static.parquet")
+    ev = pd.DataFrame(
+        {
+            "SAMPLE_ID": [1, 1, 2, 3],
+            "HOURS": [1.0, 2.0, 3.0, 4.0],
+            "EVENT_ID": [10, 20, 20, 10],
+            "VALUE": [1.0, 5.0, 6.0, 2.0],
+        }
+    )
+    pq.write_table(pa.Table.from_pandas(ev, preserve_index=False), src / "INPUT" / "events" / "part-0.parquet")
+    dst = tmp_path / "dst"
+    make_scenario_dataset(src, dst, {1, 2}, {20: 0.0}, seed=0)
+    out = pd.read_parquet(dst / "INPUT" / "events" / "part-0.parquet")
+    assert out["EVENT_ID"].tolist() == [10]  # MED gone, TRAIN stay 3 not copied
+    assert pd.read_csv(dst / "train_test.csv")["SAMPLE_ID"].tolist() == [1, 2]
