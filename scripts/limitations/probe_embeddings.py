@@ -60,8 +60,17 @@ def probe(X: np.ndarray, T: dict[str, pd.DataFrame], model: str) -> pd.DataFrame
             r2 = r2_score(y, cross_val_predict(m, X, y, cv=kf))
             ys = rng.permutation(y)
             r2s = r2_score(ys, cross_val_predict(m, X, ys, cv=kf))
-            rows.append({"model": model, "target": target, "lab": lab, "r2": r2, "r2_shuffled": r2s,
-                         "share_stays_with_result": float(T["_share_with_result"][lab]), "n_stays": len(y)})
+            rows.append(
+                {
+                    "model": model,
+                    "target": target,
+                    "lab": lab,
+                    "r2": r2,
+                    "r2_shuffled": r2s,
+                    "share_stays_with_result": float(T["_share_with_result"][lab]),
+                    "n_stays": len(y),
+                }
+            )
             print(rows[-1])
     return pd.DataFrame(rows)
 

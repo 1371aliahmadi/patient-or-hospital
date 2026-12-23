@@ -1,6 +1,6 @@
 """Time BAT's embedding on this machine at several batch sizes (prints aggregates only).
 
-    python scripts/bat/time_bat.py --bat-dir C:\\EHR-data\\work\\bat
+python scripts/bat/time_bat.py --bat-dir C:\\EHR-data\\work\\bat
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ import sys
 import time
 from pathlib import Path
 
-import numpy as np
 import pyarrow.parquet as pq
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))

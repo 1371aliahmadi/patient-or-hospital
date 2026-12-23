@@ -216,8 +216,15 @@ def run_extra(args, ss, mrun, erun, paths, reg, test_ids, run, summarise, out) -
         dest = out / "severity_banded_summary.csv"
         test_reg = reg[reg["SAMPLE_ID"].isin(test_ids)]
         scenarios, sizes = severity_scenarios(
-            mrun, erun, paths.dataset("eicu"), args.deepehr / "HarmoICU" / "mapping" / "Mapping_observation.csv",
-            args.sofa, ss.chosen, ss.names, ss.id_of, test_reg,
+            mrun,
+            erun,
+            paths.dataset("eicu"),
+            args.deepehr / "HarmoICU" / "mapping" / "Mapping_observation.csv",
+            args.sofa,
+            ss.chosen,
+            ss.names,
+            ss.id_of,
+            test_reg,
         )
         sizes.to_csv(out / "severity_band_sizes.csv", index=False)
         for kind, site, ratio in scenarios:

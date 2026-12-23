@@ -45,6 +45,9 @@ def test_per_lab_scenarios_cover_plan_labs_at_two_levels():
     id_of = {"Lactate": 1, "Sodium": 2, "Other": 3}
     sc = per_lab_scenarios(id_of, ["Lactate", "Sodium", "Other"])
     assert [(k, lab) for k, lab, _, _ in sc] == [
-        ("lab00", slug("Lactate")), ("lab50", slug("Lactate")), ("lab00", slug("Sodium")), ("lab50", slug("Sodium"))
+        ("lab00", slug("Lactate")),
+        ("lab50", slug("Lactate")),
+        ("lab00", slug("Sodium")),
+        ("lab50", slug("Sodium")),
     ]
     assert sc[0][2] == {1: 0.0} and sc[0][3] == (0,) and sc[1][3] == (0, 1)
