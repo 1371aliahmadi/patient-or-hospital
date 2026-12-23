@@ -170,7 +170,9 @@ def make_scenario_dataset(
         ev = ev[ev["SAMPLE_ID"].isin(test_ids)]
         if ev.empty:
             continue
-        if ratio_by_event:
+        if hasattr(ratio_by_event, "apply"):  # stay-dependent ratios (poh.extra_scenarios.BandedRatios)
+            ev = ratio_by_event.apply(ev, rng)
+        elif ratio_by_event:
             ev = shift_events(ev, ratio_by_event, rng)
         pq.write_table(
             pa.Table.from_pandas(ev, schema=table.schema, preserve_index=False),

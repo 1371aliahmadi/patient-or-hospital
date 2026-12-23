@@ -23,6 +23,7 @@ import pyarrow.parquet as pq
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from poh.bat import (  # noqa: E402
+    LAB_TO_YAIB,
     PLAN_YAIB,
     YAIB_DYNAMIC,
     YaibPreprocessor,
@@ -90,6 +91,7 @@ def main() -> None:
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--batch", type=int, default=512)
     ap.add_argument("--skip-transfer", action="store_true")
+    ap.add_argument("--extra", choices=["per-lab"], help="exploratory (deviations 23 Dec): per-lab removal")
     ap.add_argument("--deepehr", type=Path, default=project_root() / "third_party" / "DeepEHR")
     args = ap.parse_args()
     apply_deepehr_fixes(args.deepehr)
@@ -173,6 +175,29 @@ def main() -> None:
     threshold = float(np.quantile(p0, 1 - args.alarm_rate))
     rows = [summarise("original", "", np.nan, [p0], p0, labels, threshold)]
     print(f"[bat] TEST AUROC unchanged: {rows[0]['auroc']:.4f}; {len(scen)} scenarios x {args.seeds} seeds")
+    if args.extra == "per-lab":
+        from poh.extra_scenarios import PER_LAB_LEVELS, slug
+
+        emb_file = cache.parent / "test_embeddings.parquet"  # patient-level: stays outside the repo
+        if not emb_file.exists():  # for the embedding probe (deviations 23 Dec)
+            Z, M, S, T_ = prep.transform(Xte, Ste)
+            e = pd.DataFrame(embed(model, Z, M, S, T_, device, args.batch), index=test_ids)
+            e.columns = [f"e{k}" for k in range(e.shape[1])]
+            e.to_parquet(emb_file)
+        extra = []
+        for lab, var in LAB_TO_YAIB.items():
+            if var not in PLAN_YAIB:
+                continue
+            for keep, seeds in PER_LAB_LEVELS:
+                kind = f"lab{int(keep * 100):02d}"
+                ps = [score(f"{kind}_{slug(lab)}", {var: keep}, s) for s in seeds]
+                extra.append({**summarise(kind, slug(lab), np.nan, ps, p0, labels, threshold), "lab": slug(lab)})
+                print(f"[bat] {extra[-1]}")
+        dest = project_root() / "results" / "limitations" / "per_lab_bat.csv"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame(extra).to_csv(dest, index=False)
+        print(f"[bat] wrote {dest}")
+        return
     for k, (kind, site, ratio) in enumerate(scen, 1):
         ps = [score(f"{kind}_{site}", ratio, args.seed + s) for s in range(args.seeds)]
         rows.append(summarise(kind, site, float(ss.dist[site]), ps, p0, labels, threshold))

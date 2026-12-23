@@ -100,7 +100,10 @@ def load_test_shards(dataset: Path, test_ids: set[int]) -> list[pd.DataFrame]:
 def replay_test_events(shards: list[pd.DataFrame], ratio_by_event: dict[int, float] | None, seed: int):
     """The same events make_scenario_dataset writes for this scenario and seed, as one frame."""
     rng = np.random.default_rng(seed)
-    parts = [shift_events(ev, ratio_by_event, rng) if ratio_by_event else ev for ev in shards]
+    if hasattr(ratio_by_event, "apply"):  # stay-dependent ratios (poh.extra_scenarios.BandedRatios)
+        parts = [ratio_by_event.apply(ev, rng) for ev in shards]
+    else:
+        parts = [shift_events(ev, ratio_by_event, rng) if ratio_by_event else ev for ev in shards]
     return pd.concat(parts, ignore_index=True)
 
 

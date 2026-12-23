@@ -78,6 +78,12 @@ def main() -> None:
         "(analysis plan: 60); 0 = off",
     )
     ap.add_argument("--deepehr", type=Path, default=project_root() / "third_party" / "DeepEHR")
+    ap.add_argument(
+        "--extra",
+        choices=["per-lab", "severity"],
+        help="exploratory (deviations 23 Dec): per-lab removal, or the severity-banded replay (needs --sofa)",
+    )
+    ap.add_argument("--sofa", type=Path, help="CSV from scripts/limitations/ricu_sofa.R (stay_id, sofa)")
     ap.add_argument("--out", type=Path)
     args = ap.parse_args()
 
@@ -148,6 +154,10 @@ def main() -> None:
     def summarise(kind: str, site, d: float, ps: list[pd.Series]) -> dict:
         return summarise_scenario(kind, site, d, ps, p0, labels, threshold)
 
+    if args.extra:
+        run_extra(args, ss, mrun, erun, paths, reg, test_ids, run, summarise, out)
+        return
+
     rows = [summarise("original", "", np.nan, [p0])]
     for kind, site, ratio in scenarios:
         ps = [run(f"{kind}_{site}", ratio, args.seed + k) for k in range(args.seeds)]
@@ -187,6 +197,36 @@ def main() -> None:
             print(f"[stress] {rows[-1]}")
         pd.DataFrame(rows).to_csv(out / "stress_summary.csv", index=False)
     print(f"[stress] wrote {out / 'stress_summary.csv'}")
+
+
+def run_extra(args, ss, mrun, erun, paths, reg, test_ids, run, summarise, out) -> None:
+    """Exploratory scenarios of 23 Dec 2026 (poh.extra_scenarios); registered outputs are not touched."""
+    from poh.extra_scenarios import per_lab_scenarios, severity_scenarios
+
+    rows = []
+    if args.extra == "per-lab":
+        dest = project_root() / "results" / "limitations" / "per_lab_deepehr.csv"
+        for kind, lab, ratio, seeds in per_lab_scenarios(ss.id_of, ss.names):
+            ps = [run(f"{kind}_{lab}", ratio, s) for s in seeds]
+            rows.append({**summarise(kind, lab, np.nan, ps), "lab": lab})
+            print(f"[stress] {rows[-1]}")
+    else:
+        if args.sofa is None:
+            raise SystemExit("--extra severity needs --sofa (scripts/limitations/ricu_sofa.R)")
+        dest = out / "severity_banded_summary.csv"
+        test_reg = reg[reg["SAMPLE_ID"].isin(test_ids)]
+        scenarios, sizes = severity_scenarios(
+            mrun, erun, paths.dataset("eicu"), args.deepehr / "HarmoICU" / "mapping" / "Mapping_observation.csv",
+            args.sofa, ss.chosen, ss.names, ss.id_of, test_reg,
+        )
+        sizes.to_csv(out / "severity_band_sizes.csv", index=False)
+        for kind, site, ratio in scenarios:
+            ps = [run(f"{kind}_{site}", ratio, args.seed + k) for k in range(args.seeds)]
+            rows.append(summarise(kind, site, float(ss.dist[site]), ps))
+            print(f"[stress] {rows[-1]}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(rows).to_csv(dest, index=False)
+    print(f"[stress] wrote {dest}")
 
 
 if __name__ == "__main__":

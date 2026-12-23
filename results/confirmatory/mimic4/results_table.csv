@@ -1,0 +1,16 @@
+Type,Analysis,Estimate,p (raw),p (Holm),Verdict
+"Confirmatory, primary (α = 0.05)",H1 Hospitals disagree more on discretionary labs,median spread 9.1× vs 1.8×; median log-spread difference 1.61,0.004,–,Supported
+"Confirmatory, primary (α = 0.05)",H2 Model reacts to the pattern beyond the amount (DeepEHR),median profile/control ratio 0.821 (needs ≥ 1.5),1.000,–,Not supported
+"Confirmatory, secondary (Holm)",H2b Discretionary labs move the model more,median r_D/r_R 0.725,1.000,1.000,Not supported
+"Confirmatory, secondary (Holm)","H3 Larger ordering distance, larger risk change",Spearman ρ 0.88,< 0.001,< 0.001,Supported
+"Confirmatory, secondary (Holm)",H4 AUROC falls with ordering distance (adjusted),"slope -0.022 per unit (SE 0.025), n = 111",0.374,0.747,Not supported
+"Confirmatory, secondary (rule)",H5 Alarm budget breached in ≥ 25% of hospitals,7.0% of 143 hospitals above 12%,no test (rule),–,Not supported
+"Confirmatory, secondary (Holm)","H2 ratio, DeepEHR vs LightGBM",0.821 vs 0.942; DeepEHR lower in 19/20,< 0.001,< 0.001,DeepEHR lower
+"Confirmatory, secondary (Holm)","H2 ratio, DeepEHR vs GRU",0.821 vs 1.141; DeepEHR lower in 20/20,< 0.001,< 0.001,DeepEHR lower
+Exploratory (estimates only),Baselines: H2 ratio / H2b / H3,LightGBM 0.942 / 1.54 / ρ 0.93; GRU 1.141 / 2.13 / ρ 0.93,–,–,–
+Exploratory (estimates only),E3 BAT: H2 ratio / H2b / H3,0.876 / 0.77 / ρ 0.85,–,–,–
+Exploratory (estimates only),"E3 BAT minus DeepEHR, H2 ratio",median 0.014 (95% CI -0.022 to 0.171); BAT higher in 12/20,–,–,–
+Exploratory (estimates only),E3 BAT: transfer,eICU per-hospital AUROC median 0.807 (117 hospitals); H4 slope -0.012 (SE 0.023),–,–,–
+Exploratory (estimates only),"Worst realistic shift (GP search, 80 evaluations)",best = single most distant hospital; ratio 0.922; flagged 13.2% (control 13.8%),–,–,–
+Sensitivity,H1 without paO2 / without the hospital with no lab results,p 0.008 / 0.004,–,–,unchanged
+Sensitivity,H4 without hospital 112 (suspected incomplete lab feed),"slope -0.020, n = 110",0.443,–,unchanged

@@ -1,0 +1,5 @@
+model_set,hypothesis,estimate,estimate_meaning,std_error,p_value,supported,n_hospitals
+DeepEHR registered,H4,-0.022203849490929694,change in AUROC per unit of ordering distance,0.024844506940685542,0.3735195591596191,False,111
+DeepEHR without flagged,H4,-0.020129918627554443,change in AUROC per unit of ordering distance,0.026145495080761638,0.44309312698062675,False,110
+BAT,H4,-0.011851330538029836,change in AUROC per unit of ordering distance,0.022647736294168393,0.6020307109074668,False,98
+BAT without flagged,H4,-0.009841070545253261,change in AUROC per unit of ordering distance,0.023247687601235714,0.6730650083246545,False,97

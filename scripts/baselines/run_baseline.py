@@ -60,6 +60,7 @@ def main() -> None:
     ap.add_argument("--n-boot", type=int, default=1000)
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--skip-transfer", action="store_true")
+    ap.add_argument("--extra", choices=["per-lab"], help="exploratory (deviations 23 Dec): per-lab removal")
     ap.add_argument("--deepehr", type=Path, default=project_root() / "third_party" / "DeepEHR")
     args = ap.parse_args()
 
@@ -127,6 +128,19 @@ def main() -> None:
     threshold = float(np.quantile(p0, 1 - args.alarm_rate))
     rows = [summarise("original", "", np.nan, [p0], p0, labels, threshold)]
     print(f"[{args.model}] TEST AUROC unchanged: {rows[0]['auroc']:.4f}")
+    if args.extra == "per-lab":
+        from poh.extra_scenarios import per_lab_scenarios
+
+        extra = []
+        for kind, lab, ratio, seeds in per_lab_scenarios(ss.id_of, ss.names):
+            ps = [run(f"{kind}_{lab}", ratio, s) for s in seeds]
+            extra.append({**summarise(kind, lab, np.nan, ps, p0, labels, threshold), "lab": lab})
+            print(f"[{args.model}] {extra[-1]}")
+        dest = project_root() / "results" / "limitations" / f"per_lab_{args.model}.csv"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame(extra).to_csv(dest, index=False)
+        print(f"[{args.model}] wrote {dest}")
+        return
     for kind, site, ratio in ss.scenarios:
         ps = [run(f"{kind}_{site}", ratio, args.seed + k) for k in range(args.seeds)]
         rows.append(summarise(kind, site, float(ss.dist[site]), ps, p0, labels, threshold))
