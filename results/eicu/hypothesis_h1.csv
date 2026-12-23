@@ -1,0 +1,4 @@
+hypothesis,estimate,estimate_meaning,p_value,supported,n_discretionary,n_routine,input
+H1,1.61022299123585,"median log spread, discretionary minus routine",0.0037996200379962,True,6,8,"ordering profile, unrounded"
+H1 without paO2 (robustness),1.6117324522334084,"median log spread, discretionary minus routine",0.0083991600839916,True,5,8,"ordering profile, unrounded"
+H1 without the hospital with no lab results (exploratory),1.5516667110965114,"median log spread, discretionary minus routine",0.0037996200379962005,True,6,8,"ordering profile, unrounded, 201 hospitals"

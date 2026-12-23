@@ -29,7 +29,7 @@ Full eICU: 202 hospitals with at least 15 stays, 200,806 ICU stays, 18,002 death
 
 Spread is (P90 + 0.01) / (P10 + 0.01), as pre-registered, so labs that some hospitals never order stay finite.
 
-- Discretionary labs spread about 5 times as much as routine labs (median 9.1× vs 1.8×; pre-registered permutation test, p = 0.003). H1 is supported.
+- Discretionary labs spread about 5 times as much as routine labs (median 9.1× vs 1.8×; pre-registered permutation test, p = 0.004). H1 is supported.
 - The labs hospitals disagree on most are also the ones whose ordering alone separates patients who die from those who survive.
 - Timing differs too: the share of a hospital's lab results that arrive between 07:00 and noon ranges from 7% to 73%.
 
