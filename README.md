@@ -6,7 +6,7 @@
 
 [Overview](#overview) · [Findings](#findings) · [Study design](#study-design) · [Reproducing](#reproducing) · [Repository structure](#repository-structure)
 
-Preprint: [link to add] · Registration: [osf.io/yuwbx](https://osf.io/yuwbx)
+Registration: [osf.io/yuwbx](https://osf.io/yuwbx)
 
 ## Overview
 
